@@ -24,8 +24,15 @@ function sslOption(url) {
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: sslOption(process.env.DATABASE_URL),
-  max: Number(process.env.DATABASE_POOL_SIZE) || 5,
+  max: Number(process.env.DATABASE_POOL_SIZE) || 8,
+  // The database is far from the server, so opening a connection is slow (several round trips).
+  // Keep connections open between clicks instead of closing them after 10 idle seconds.
+  idleTimeoutMillis: 5 * 60 * 1000,
+  keepAlive: true,
 });
+
+// A connection the database closes while idle must not crash the server (a crash means a slow restart).
+pool.on("error", (err) => console.error("Database connection dropped:", err.message));
 
 async function withTransaction(fn) {
   const client = await pool.connect();

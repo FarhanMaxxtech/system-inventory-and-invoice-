@@ -2,7 +2,7 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const { pool } = require("../db");
-const { HttpError, text, parseDate, round2, ROLES, can, requirePerm, audit, getSettings, idParam } = require("../lib/core");
+const { HttpError, text, parseDate, round2, ROLES, can, requirePerm, audit, getSettings, idParam, forgetUser } = require("../lib/core");
 const { WASTE_REASONS } = require("../lib/stock");
 const { supplierScores } = require("./purchasing");
 
@@ -57,6 +57,7 @@ router.put("/users/:id", requirePerm("users.manage"), async (req, res) => {
     throw new HttpError(400, "You cannot remove your own admin access");
   }
   await pool.query("UPDATE users SET role = $1, active = $2, full_name = $3 WHERE id = $4", [next.role, next.active, next.full_name, id]);
+  forgetUser(id);
   if (b.password) {
     if (typeof b.password !== "string" || b.password.length < 6) throw new HttpError(400, "Password must be at least 6 characters");
     await pool.query("UPDATE users SET password_hash = $1 WHERE id = $2", [await bcrypt.hash(b.password, 10), id]);
@@ -74,6 +75,7 @@ router.delete("/users/:id", requirePerm("users.manage"), async (req, res) => {
   const id = idParam(req.params.id);
   if (id === req.user.sub) throw new HttpError(400, "You cannot delete your own account");
   const { rows } = await pool.query("DELETE FROM users WHERE id = $1 RETURNING username", [id]);
+  forgetUser(id);
   if (!rows.length) throw new HttpError(404, "User not found");
   await audit(null, req.user, "user.delete", "user", id, { username: rows[0].username });
   res.status(204).end();
@@ -165,7 +167,10 @@ router.get("/audit", requirePerm("audit.view"), async (req, res) => {
 
 router.get("/dashboard", requirePerm("dashboard.view"), async (req, res) => {
   const one = async (sql, params = []) => (await pool.query(sql, params)).rows[0];
-  const stock = await one(
+  const many = async (sql, params = []) => (await pool.query(sql, params)).rows;
+  // All dashboard numbers are fetched at the same time, not one after another.
+  const [stock, waste, topWaste, inv, byCat, counts, purchasing, ops, monthly] = await Promise.all([
+    one(
     `SELECT COALESCE(sum(qty * avg_cost), 0)::numeric(14,2) AS stock_value,
             count(*) FILTER (WHERE qty = 0)::int AS out_of_stock,
             count(*) FILTER (WHERE qty > 0 AND qty <= min)::int AS low_stock,
@@ -174,19 +179,19 @@ router.get("/dashboard", requirePerm("dashboard.view"), async (req, res) => {
             count(*) FILTER (WHERE exp IS NOT NULL AND exp <= current_date + $1::int)::int AS near_expiry_items
      FROM items WHERE active`,
     [EXPIRY_WARNING_DAYS]
-  );
-  const waste = await one(
+  ),
+    one(
     `SELECT COALESCE(-sum(value), 0)::numeric(14,2) AS wastage_mtd, count(*)::int AS wastage_entries
      FROM stock_movements WHERE reason = ANY($1) AND created_at >= date_trunc('month', now())`,
     [WASTE_REASONS]
-  );
-  const { rows: topWaste } = await pool.query(
+  ),
+    many(
     `SELECT item_name, (-sum(value))::numeric(14,2) AS value, (-sum(change))::numeric(12,2) AS qty
      FROM stock_movements WHERE reason = ANY($1) AND created_at >= date_trunc('month', now())
      GROUP BY item_name ORDER BY 2 DESC NULLS LAST LIMIT 5`,
     [WASTE_REASONS]
-  );
-  const inv = await one(
+  ),
+    one(
     `WITH x AS (
        SELECT v.*, (CASE WHEN kind = 'credit_note' THEN -1 ELSE 1 END) AS sign,
               v.total - COALESCE((SELECT sum(amount) FROM payments p WHERE p.invoice_id = v.id), 0) AS bal
@@ -201,24 +206,24 @@ router.get("/dashboard", requirePerm("dashboard.view"), async (req, res) => {
        COALESCE(sum(bal) FILTER (WHERE status = 'posted' AND sign > 0 AND bal > 0 AND due_date BETWEEN current_date AND current_date + 7), 0)::numeric(14,2) AS due_7d,
        COALESCE(sum(sign * total) FILTER (WHERE status = 'posted' AND COALESCE(accounting_date, invoice_date) >= date_trunc('month', current_date)), 0)::numeric(14,2) AS expenses_mtd
      FROM x`
-  );
-  const { rows: byCat } = await pool.query(
+  ),
+    many(
     `SELECT COALESCE(category, 'Uncategorised') AS category,
             sum(CASE WHEN kind = 'credit_note' THEN -total ELSE total END)::numeric(14,2) AS total
      FROM invoices WHERE status = 'posted' AND COALESCE(accounting_date, invoice_date) >= date_trunc('month', current_date)
      GROUP BY 1 ORDER BY 2 DESC`
-  );
-  const counts = await one("SELECT count(*) FILTER (WHERE status = 'submitted')::int AS counts_to_approve, count(*) FILTER (WHERE status = 'open')::int AS counts_open FROM stock_counts");
-  const purchasing = await one(
+  ),
+    one("SELECT count(*) FILTER (WHERE status = 'submitted')::int AS counts_to_approve, count(*) FILTER (WHERE status = 'open')::int AS counts_open FROM stock_counts"),
+    one(
     `SELECT (SELECT count(*)::int FROM purchase_orders WHERE status = 'submitted') AS pos_to_approve,
             (SELECT count(*)::int FROM purchase_orders WHERE status IN ('approved','sent','partial')) AS pos_open,
             (SELECT count(*)::int FROM purchase_orders WHERE status IN ('approved','sent','partial') AND expected_date < current_date) AS pos_late,
             (SELECT count(*)::int FROM goods_receipts WHERE status = 'pending_approval') AS deliveries_to_approve,
             (SELECT count(*)::int FROM leave_requests WHERE status = 'pending') AS leave_to_approve,
             (SELECT count(*)::int FROM attendance WHERE status = 'pending') AS attendance_to_approve`
-  );
-  const ops = await require("./ops").opsAlerts();
-  const { rows: monthly } = await pool.query(
+  ),
+    require("./ops").opsAlerts(),
+    many(
     `SELECT to_char(m, 'YYYY-MM') AS month,
        COALESCE((SELECT sum(CASE WHEN kind = 'credit_note' THEN -total ELSE total END) FROM invoices
                  WHERE status = 'posted' AND date_trunc('month', COALESCE(accounting_date, invoice_date)) = m), 0)::numeric(14,2) AS expenses,
@@ -226,7 +231,8 @@ router.get("/dashboard", requirePerm("dashboard.view"), async (req, res) => {
      FROM generate_series(date_trunc('month', current_date) - interval '5 months', date_trunc('month', current_date), interval '1 month') m
      ORDER BY m`,
     [WASTE_REASONS]
-  );
+  ),
+  ]);
   res.json({ ...stock, ...waste, ...inv, ...counts, ...purchasing, ...ops, top_waste: topWaste, expenses_by_category: byCat, monthly, expiry_warning_days: EXPIRY_WARNING_DAYS });
 });
 

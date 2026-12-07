@@ -2,11 +2,14 @@ require("dotenv").config({ quiet: true });
 
 const path = require("path");
 const express = require("express");
+const compression = require("compression");
+const crypto = require("crypto");
+const fs = require("fs");
 const cors = require("cors");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { pool, migrate } = require("./db");
-const { HttpError, text, ROLES, permissionsFor, getSettings } = require("./lib/core");
+const { HttpError, text, ROLES, permissionsFor, getSettings, loadUser } = require("./lib/core");
 
 const PORT = Number(process.env.PORT) || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -19,9 +22,34 @@ if (!JWT_SECRET || JWT_SECRET.length < 16) {
 
 const app = express();
 app.use(cors());
+// Send pages and data zipped: about a fifth of the size, so they arrive faster on phones and slow Wi-Fi.
+app.use(compression());
 const RAW_UPLOADS = ["/api/documents", "/api/hr-files", "/api/ops-files"];
 app.use((req, res, next) => (RAW_UPLOADS.includes(req.path) && req.method === "POST" ? next() : express.json({ limit: "5mb" })(req, res, next)));
-app.use(express.static(path.join(__dirname, "public")));
+
+// The browser keeps the app's scripts, styles and logo instead of asking the server for each one on every visit.
+// index.html links them with a fingerprint of their contents (?v=...), so a new deploy is picked up at once.
+const PUBLIC_DIR = path.join(__dirname, "public");
+const assetVersion = crypto
+  .createHash("sha1")
+  .update(
+    ["styles.css", "logo.png", ...fs.readdirSync(path.join(PUBLIC_DIR, "js")).sort().map((f) => `js/${f}`)]
+      .map((f) => fs.readFileSync(path.join(PUBLIC_DIR, f)))
+      .reduce((a, b) => Buffer.concat([a, b]), Buffer.alloc(0))
+  )
+  .digest("hex")
+  .slice(0, 10);
+const indexHtml = fs
+  .readFileSync(path.join(PUBLIC_DIR, "index.html"), "utf8")
+  .replace(/(src|href)="((?:js\/[\w-]+\.js)|styles\.css|logo\.png)"/g, `$1="$2?v=${assetVersion}"`);
+const sendIndex = (req, res) => res.set("Cache-Control", "no-cache").type("html").send(indexHtml);
+app.get(["/", "/index.html"], sendIndex);
+app.use(
+  express.static(PUBLIC_DIR, {
+    index: false,
+    setHeaders: (res) => res.set("Cache-Control", "public, max-age=31536000, immutable"),
+  })
+);
 
 // OCR and PDF libraries are served from this app, so invoice scanning needs no outside CDN.
 const vendor = (route, dir) => app.use(route, express.static(path.join(__dirname, "node_modules", dir), { maxAge: "7d", fallthrough: false }));
@@ -57,9 +85,9 @@ async function requireAuth(req, res, next) {
   }
   // Re-read the role so that role changes and deactivation apply straight away.
   try {
-    const { rows } = await pool.query("SELECT id, username, role, active, full_name FROM users WHERE id = $1", [payload.sub]);
-    if (!rows.length || !rows[0].active) return next(new HttpError(401, "This account is no longer active"));
-    req.user = { sub: rows[0].id, username: rows[0].username, role: rows[0].role, full_name: rows[0].full_name };
+    const u = await loadUser(payload.sub);
+    if (!u || !u.active) return next(new HttpError(401, "This account is no longer active"));
+    req.user = { sub: u.id, username: u.username, role: u.role, full_name: u.full_name };
     next();
   } catch (err) {
     next(err);
