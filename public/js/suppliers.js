@@ -33,10 +33,12 @@ registerView("suppliers", {
 });
 
 async function loadSupplier(main, id) {
-  const s = await api(`/suppliers/${id}`);
-  const invoices = can("invoices.view") ? await api(`/invoices?supplier_id=${id}`) : [];
-  const score = await api(`/suppliers/${id}/scorecard`).catch(() => null);
-  const pos = can("purchasing.view") ? await api(`/purchase-orders?supplier_id=${id}`) : [];
+  const [s, invoices, score, pos] = await Promise.all([
+    api(`/suppliers/${id}`),
+    can("invoices.view") ? api(`/invoices?supplier_id=${id}`) : [],
+    api(`/suppliers/${id}/scorecard`).catch(() => null),
+    can("purchasing.view") ? api(`/purchase-orders?supplier_id=${id}`) : [],
+  ]);
   main.innerHTML = `<div class="page-head"><a href="#/suppliers" class="btn ghost small">← Suppliers</a><h1>${esc(s.name)}</h1>
       ${s.active ? "" : badge("Inactive")}<span class="spacer"></span>
       ${can("suppliers.edit") ? `<button class="btn" id="edit-sup">Edit</button>` : ""}</div>

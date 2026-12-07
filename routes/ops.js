@@ -378,17 +378,19 @@ router.delete("/training/:id", requirePerm("training.edit"), async (req, res) =>
 /** Counts for the dashboard. */
 async function opsAlerts(db = pool) {
   const day = todayMY();
-  const { rows: t } = await db.query("SELECT * FROM checklist_templates WHERE active");
-  const { rows: runs } = await db.query("SELECT template_id, status FROM checklist_runs WHERE day = $1", [day]);
-  const due = t.filter((x) => dueOn(x, day));
-  const { rows } = await db.query(
+  const [{ rows: t }, { rows: runs }, { rows }] = await Promise.all([
+    db.query("SELECT * FROM checklist_templates WHERE active"),
+    db.query("SELECT template_id, status FROM checklist_runs WHERE day = $1", [day]),
+    db.query(
     `SELECT (SELECT count(*)::int FROM equipment WHERE status <> 'retired' AND next_service_date <= current_date + 7) AS service_due,
             (SELECT count(*)::int FROM equipment WHERE status = 'broken') AS broken,
             (SELECT count(*)::int FROM temp_logs WHERE NOT in_range AND resolved_at IS NULL AND logged_at > now() - interval '7 days') AS temp_alerts,
             (SELECT count(*)::int FROM incidents WHERE status = 'open') AS open_incidents,
             (SELECT count(*)::int FROM feedback WHERE kind = 'complaint' AND status = 'open') AS open_complaints,
             (SELECT count(*)::int FROM attendance WHERE clock_out IS NULL AND clock_in < now() - interval '14 hours') AS missing_clockouts`
-  );
+  ),
+  ]);
+  const due = t.filter((x) => dueOn(x, day));
   return { ...rows[0], checklists_due: due.length, checklists_done: due.filter((x) => runs.some((r) => r.template_id === x.id && r.status !== "in_progress")).length };
 }
 

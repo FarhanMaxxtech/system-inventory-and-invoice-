@@ -287,8 +287,13 @@ async function enterApp(user) {
   $("#whoami").textContent = user.full_name || user.username;
   $("#whorole").textContent = user.role_label;
   try {
-    state.reportList = await api("/reports").catch(() => []);
-    const [settings, stockMeta, invMeta] = await Promise.all([api("/settings"), api("/meta/stock"), api("/meta/invoices")]);
+    const [reportList, settings, stockMeta, invMeta] = await Promise.all([
+      api("/reports").catch(() => []),
+      api("/settings"),
+      api("/meta/stock"),
+      api("/meta/invoices"),
+    ]);
+    state.reportList = reportList;
     state.settings = settings;
     state.meta = { ...stockMeta, ...invMeta };
     setBrand(settings);

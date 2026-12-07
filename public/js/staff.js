@@ -64,10 +64,9 @@ const field = (name, lbl, value, attrs = "") => `<label>${lbl} <input name="${na
 const check = (name, lbl, on) => `<label class="check"><input type="checkbox" name="${name}" ${on ? "checked" : ""} /> ${lbl}</label>`;
 
 async function employeePage(main, id) {
-  const e = id ? await api(`/employees/${id}`) : { citizenship: "citizen", employment_type: "permanent", pay_basis: "monthly", normal_hours_per_day: 8, work_days_per_week: 6, socso_24h: true, tax_resident: true, tax_marital: "single", fixed_allowances: [] };
+  const [e, users] = await Promise.all([id ? api(`/employees/${id}`) : { citizenship: "citizen", employment_type: "permanent", pay_basis: "monthly", normal_hours_per_day: 8, work_days_per_week: 6, socso_24h: true, tax_resident: true, tax_marital: "single", fixed_allowances: [] }, can("users.manage") ? api("/users") : null]);
   const edit = can("hr.edit");
   const pay = can("hr.pay");
-  const users = can("users.manage") ? await api("/users") : null;
   const ro = edit ? "" : "disabled";
   main.innerHTML = `<div class="page-head"><a href="#/staff/list" class="btn ghost small">← Staff</a><h1>${id ? esc(e.full_name) : "New staff member"}</h1>
       ${id ? `<span class="muted">${esc(e.emp_no)}</span>` : ""}</div>
