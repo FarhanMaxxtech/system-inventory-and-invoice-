@@ -13,7 +13,45 @@ const state = {
 
 // ---------- API ----------
 
-async function api(path, { method = "GET", body, raw, headers = {}, blob = false } = {}) {
+// Instant feedback on buttons: while a request started by a button click is running, that button
+// shows a spinner and can't be pressed again. busy(btn, fn) does the same for a whole multi-step action.
+let lastButton = null, lastButtonAt = 0;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("button");
+  if (b) (lastButton = b), (lastButtonAt = Date.now());
+}, true);
+function markBusy(btn) {
+  if (!btn) return () => {};
+  const n = Number(btn.dataset.busy || 0);
+  if (!n) btn.dataset.wasDisabled = btn.disabled ? "1" : "";
+  btn.dataset.busy = n + 1;
+  btn.classList.add("busy");
+  btn.disabled = true;
+  btn.setAttribute("aria-busy", "true");
+  return () => {
+    const left = Number(btn.dataset.busy || 1) - 1;
+    btn.dataset.busy = left;
+    if (left > 0) return;
+    btn.classList.remove("busy");
+    btn.removeAttribute("aria-busy");
+    btn.disabled = btn.dataset.wasDisabled === "1";
+  };
+}
+async function busy(btn, fn) {
+  const done = markBusy(btn);
+  try {
+    return await fn();
+  } finally {
+    done();
+  }
+}
+
+async function api(path, opts = {}) {
+  const btn = Date.now() - lastButtonAt < 1500 && lastButton?.isConnected && !lastButton.disabled ? lastButton : null;
+  return busy(btn, () => apiCall(path, opts));
+}
+
+async function apiCall(path, { method = "GET", body, raw, headers = {}, blob = false } = {}) {
   const res = await fetch(`/api${path}`, {
     method,
     headers: {
@@ -154,14 +192,14 @@ function openDialog({ title, body, submitLabel = "Save", wide = false, onSubmit,
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const btn = $("button[type=submit]", form);
-    btn.disabled = true;
+    const done = markBusy(btn);
     try {
       const r = await onSubmit(form);
       if (r !== false) dlg.close();
     } catch (ex) {
       showFormError(form, ex.message);
     } finally {
-      btn.disabled = false;
+      done();
     }
   });
   dlg.showModal();
@@ -215,7 +253,7 @@ const svgIcon = (name) =>
   `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 const GROUPS = [
   { key: "home", title: "Home", views: [["dashboard", "Overview"], ["me", "My work"]] },
-  { key: "stock", title: "Stock", views: [["stock", "Items"], ["counts", "Counts"], ["history", "History"], ["purchasing", "Purchasing"], ["suppliers", "Suppliers"], ["menu", "Menu & recipes"], ["stockreports", "Reports"]] },
+  { key: "stock", title: "Stock", views: [["stock", "Items"], ["counts", "Counts"], ["history", "History"], ["purchasing", "Purchasing"], ["suppliers", "Suppliers"], ["stockreports", "Reports"]] },
   { key: "team", title: "Team", views: [["staff", "Staff"], ["roster", "Roster"], ["payroll", "Payroll"], ["ops", "Daily operations"], ["eotm", "Employee of the Month"], ["teamreports", "Reports"]] },
   { key: "business", title: "Business", views: [["invoices", "Invoices & expenses"], ["customers", "Customers"], ["bizreports", "Reports"]] },
   { key: "settings", title: "Settings", bottom: true, views: [["settings", "Settings"], ["users", "Users"], ["audit", "Audit log"]] },

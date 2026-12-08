@@ -163,8 +163,7 @@ registerView("settings", {
           ${setField("Stock count difference to flag", numIn("count_variance_value_limit", s.count_variance_value_limit ?? 50, { prefix: "RM" }), "A count line that is off by more than this is highlighted for the manager.")}
           ${setField("Invoice price change to flag", numIn("invoice_price_variance_pct", s.invoice_price_variance_pct ?? 10, { suffix: "%" }), "Warn when a supplier charges more (or less) than last time by this much.")}
           ${setField("Purchase orders that need a manager", numIn("po_approval_limit", s.po_approval_limit ?? 500, { prefix: "RM" }), "Orders above this amount wait for a manager before they can be sent.")}
-          ${setField("Delivery price change that needs approval", numIn("grn_price_variance_pct", s.grn_price_variance_pct ?? 10, { suffix: "%" }), "A delivery priced differently from the order by this much waits for a manager.")}
-          ${setField("Target food cost", numIn("target_food_cost_pct", s.target_food_cost_pct ?? 30, { min: 1, max: 100, suffix: "% of price" }), "Used to suggest menu prices and flag items that cost too much to make.")}`)}
+          ${setField("Delivery price change that needs approval", numIn("grn_price_variance_pct", s.grn_price_variance_pct ?? 10, { suffix: "%" }), "A delivery priced differently from the order by this much waits for a manager.")}`)}
         ${section("staff", "Staff & payroll", "Employer numbers and the rules used for attendance and pay.", `
           <h3>Employer numbers</h3>
           <div class="row">
@@ -238,7 +237,6 @@ registerView("settings", {
             invoice_price_variance_pct: f.invoice_price_variance_pct.value,
             po_approval_limit: f.po_approval_limit.value,
             grn_price_variance_pct: f.grn_price_variance_pct.value,
-            target_food_cost_pct: f.target_food_cost_pct.value,
             company_address: f.company_address.value,
             employer_epf_no: f.employer_epf_no.value,
             employer_socso_no: f.employer_socso_no.value,

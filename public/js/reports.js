@@ -8,7 +8,6 @@ const REPORT_SECTIONS = {
     groups: [
       ["Stock", ["stock_on_hand", "valuation_by_category", "movements", "low_stock", "expiry", "wastage", "count_variance"]],
       ["Buying", ["price_history", "open_orders", "deliveries", "supplier_performance"]],
-      ["Menu", ["menu_costing"]],
     ],
   },
   teamreports: {
