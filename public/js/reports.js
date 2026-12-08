@@ -45,7 +45,7 @@ async function reportsPage(main, section, key) {
         const items = keys.map((k) => mine.find((r) => r.key === k)).filter(Boolean);
         return items.length
           ? `<h2 class="section">${esc(title)}</h2><div class="report-grid">${items
-              .map((r) => `<a class="card report-link" href="#/${section}/${r.key}"><strong>${esc(r.title)}</strong><span class="muted">${r.dated ? "Choose dates" : "As of today"}</span></a>`)
+              .map((r) => `<a class="card report-link" href="#/${section}/${r.key}"><strong>${esc(r.title)}</strong><span class="muted">${r.dated ? "Choose dates" : r.asOf ? "Any date" : "As of today"}</span></a>`)
               .join("")}</div>`
           : "";
       })
@@ -55,24 +55,37 @@ async function reportsPage(main, section, key) {
   const meta = list.find((r) => r.key === key);
   if (!meta) throw new Error("Report not found");
   const f = { from: monthStart(), to: today() };
+  const asOf = meta.asOf && !meta.dated;
   main.innerHTML = `<div class="page-head"><a href="#/${section}" class="btn ghost small">← Reports</a><h1>${esc(meta.title)}</h1></div>
     <div class="toolbar no-print">
       ${meta.dated ? `<label class="inline">From <input type="date" id="r-from" value="${f.from}" /></label><label class="inline">To <input type="date" id="r-to" value="${f.to}" /></label>` : ""}
+      ${asOf ? `<label class="inline">As of <input type="date" id="r-date" value="${f.to}" max="${f.to}" /></label><button class="btn ghost small" id="r-today" hidden>Today</button>` : ""}
       <span class="spacer"></span><button class="btn ghost" id="r-print">Print / PDF</button><button class="btn" id="r-csv">Download CSV (Excel)</button>
     </div>
-    <p class="print-only"><strong>${esc(state.settings.company_name || "")}</strong> · ${esc(meta.title)}${meta.dated ? "" : ` · ${fmtDate(today())}`}</p>
+    <p class="print-only"><strong>${esc(state.settings.company_name || "")}</strong> · ${esc(meta.title)}<span id="r-print-date">${meta.dated ? "" : ` · ${asOf ? "As of " : ""}${fmtDate(today())}`}</span></p>
     <div id="r-body"><p class="muted">Loading…</p></div>`;
   let data;
   const load = async () => {
-    const qs = meta.dated ? `?from=${$("#r-from").value}&to=${$("#r-to").value}` : "";
+    const qs = meta.dated ? `?from=${$("#r-from").value}&to=${$("#r-to").value}` : asOf ? `?date=${$("#r-date").value || today()}` : "";
     data = await api(`/reports/${key}${qs}`);
-    $("#r-body").innerHTML = (meta.dated ? `<p class="muted">${fmtDate(data.from)} – ${fmtDate(data.to)} · ${data.rows.length} rows</p>` : `<p class="muted">${data.rows.length} rows</p>`) +
+    if (asOf) {
+      $("#r-date").value = data.date;
+      $("#r-today").hidden = data.date === today();
+      $("#r-print-date").textContent = ` · As of ${fmtDate(data.date)}`;
+    }
+    const head = meta.dated ? `${fmtDate(data.from)} – ${fmtDate(data.to)} · ` : asOf ? `As of end of ${fmtDate(data.date)} · ` : "";
+    $("#r-body").innerHTML = `<p class="muted">${head}${data.rows.length} rows</p>` +
       tableHtml(data.columns, data.rows, { empty: "Nothing to show for this period.", totals: data.totals }) + (data.note ? `<p class="muted">${esc(data.note)}</p>` : "");
   };
   $("#r-from")?.addEventListener("change", load);
   $("#r-to")?.addEventListener("change", load);
+  $("#r-date")?.addEventListener("change", load);
+  $("#r-today")?.addEventListener("click", () => {
+    $("#r-date").value = today();
+    load();
+  });
   $("#r-print").addEventListener("click", () => window.print());
-  $("#r-csv").addEventListener("click", () => downloadFile(`${key}-${meta.dated ? `${data.from}_${data.to}` : today()}.csv`, "﻿" + toCsv(data.columns, data.rows)));
+  $("#r-csv").addEventListener("click", () => downloadFile(`${key}-${meta.dated ? `${data.from}_${data.to}` : data.date || today()}.csv`, "﻿" + toCsv(data.columns, data.rows)));
   await load();
 }
 
