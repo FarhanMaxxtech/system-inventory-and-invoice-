@@ -9,7 +9,8 @@ registerView("menu", {
   icon: "🍽️",
   nav: true,
   order: 5,
-  perm: "menu.view",
+  // Hidden (Goda, Dec 2026): recipes are not used. Menu, recipe and prep data stay in the database.
+  perm: () => false,
   async load(main, [kind, id]) {
     if (kind === "item" && id) return recipePage(main, "menu", Number(id));
     if (kind === "prep" && id) return recipePage(main, "prep", Number(id));

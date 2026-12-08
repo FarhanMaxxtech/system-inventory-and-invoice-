@@ -5,7 +5,7 @@ const EMP_TYPE_LABELS = { permanent: "Permanent", contract: "Contract", part_tim
 const CITIZEN_LABELS = { citizen: "Malaysian citizen", pr: "Permanent resident", foreign: "Foreign worker" };
 const MARITAL_LABELS = { single: "Single / divorced / widowed", married_spouse_not_working: "Married, spouse not working", married_spouse_working: "Married, spouse working" };
 const DAY_TYPES = { normal: "Normal day", rest_day: "Rest day", public_holiday: "Public holiday" };
-const ATT_STATUS = { open: ["Clocked in", "warn"], pending: ["To approve", "warn"], approved: ["Approved", "ok"], rejected: ["Rejected", "bad"] };
+const ATT_STATUS = { open: ["No clock-out", "warn"], pending: ["To approve", "warn"], approved: ["Approved", "ok"], rejected: ["Rejected", "bad"] };
 const LEAVE_STATUS = { pending: ["Waiting", "warn"], approved: ["Approved", "ok"], rejected: ["Rejected", "bad"], cancelled: ["Cancelled", ""] };
 const staffTab = { tab: "list" };
 const monthStartMY = () => today().slice(0, 8) + "01";
@@ -34,7 +34,7 @@ async function staffHome(main) {
   main.innerHTML = `<div class="page-head"><h1>Staff</h1><span class="spacer"></span>
       ${staffTab.tab === "list" && can("hr.edit") ? `<a class="btn primary" href="#/staff/emp/new">+ New staff member</a>` : ""}
       ${staffTab.tab === "leave" && can("hr.edit") ? `<button class="btn primary" id="add-leave">+ Record leave</button>` : ""}
-      ${staffTab.tab === "attendance" && can("attendance.approve") ? `<button class="btn primary" id="add-att">+ Add a day</button>` : ""}</div>
+      ${staffTab.tab === "attendance" && can("attendance.approve") ? `<button class="btn primary" id="upload-att">Upload attendance file</button>` : ""}</div>
     <div class="chips">${tabs.map(([k, l]) => `<a class="chip ${staffTab.tab === k ? "active" : ""}" href="#/staff/${k}">${l}</a>`).join("")}</div>
     <div id="s-body"><p class="muted">Loading…</p></div>`;
   const body = $("#s-body");
@@ -297,10 +297,10 @@ async function attendanceTab(body) {
   const approve = can("attendance.approve");
   body.innerHTML = `<div class="filters">
       <label>From <input type="date" id="af-from" value="${attFilter.from}" /></label><label>To <input type="date" id="af-to" value="${attFilter.to}" /></label>
-      <label>Show <select id="af-status">${options([["pending", "To approve"], ["open", "Still clocked in"], ["approved", "Approved"], ["rejected", "Rejected"]], attFilter.status, { blank: "All" })}</select></label></div>
+      <label>Show <select id="af-status">${options([["pending", "To approve"], ["open", "No clock-out"], ["approved", "Approved"], ["rejected", "Rejected"]], attFilter.status, { blank: "All" })}</select></label></div>
     <div class="table-wrap"><table><thead><tr>${approve ? `<th><input type="checkbox" id="att-all" /></th>` : ""}<th>Date</th><th>Staff</th><th>Shift</th><th>In</th><th>Out</th>
       <th class="num">Hours</th><th class="num">Extra hrs</th><th>Day</th><th>Notes</th><th>Status</th></tr></thead>
-    <tbody>${list.length ? list.map((a) => `<tr data-att="${a.id}" class="clickable">
+    <tbody>${list.length ? list.map((a) => `<tr>
       ${approve ? `<td><input type="checkbox" class="att-pick" value="${a.id}" ${a.status === "open" || a.payroll_run_id ? "disabled" : ""} /></td>` : ""}
       <td>${fmtDate(a.day)}</td><td>${esc(a.full_name)}</td><td>${a.shift_start ? `${a.shift_start}–${a.shift_end}` : '<span class="muted">none</span>'}</td>
       <td>${a.in_time || ""}${a.late_mins ? ` <span class="badge warn">${a.late_mins}m late</span>` : ""}</td>
@@ -308,9 +308,9 @@ async function attendanceTab(body) {
       <td class="num">${fmtNum(a.worked_hours)}</td><td class="num">${a.day_type === "normal" ? fmtNum(a.ot_hours || null) : fmtNum(a.worked_hours)}</td>
       <td>${a.day_type === "normal" ? "" : badge(DAY_TYPES[a.day_type], "warn")}</td>
       <td>${a.correction ? `<span class="badge warn">Correction asked</span> ${esc(a.correction.reason)}` : esc(a.note || "")}</td>
-      <td>${badge(...ATT_STATUS[a.status])}${a.payroll_run_id ? " " + badge("Paid") : ""}</td></tr>`).join("") : `<tr><td colspan="11" class="empty">Nothing here.</td></tr>`}</tbody></table></div>
+      <td>${badge(...ATT_STATUS[a.status])}${a.payroll_run_id ? " " + badge("Paid") : ""}</td></tr>`).join("") : `<tr><td colspan="11" class="empty">Nothing here. Upload the file from your time clock to add days.</td></tr>`}</tbody></table></div>
     ${approve && list.length ? `<div class="dialog-actions"><span class="muted">Tick days, then</span><span class="spacer"></span><button class="btn danger" id="att-reject">Reject</button><button class="btn primary" id="att-approve">Approve</button></div>` : ""}
-    <p class="muted small-print">Only approved days are paid. Extra hours on normal days are paid as overtime; rest days and public holidays follow the Employment Act rates in Payroll → Rates.</p>`;
+    <p class="muted small-print">To fix a day, correct it in the time clock file and upload it again: days not yet paid are replaced. Only approved days are paid. Extra hours on normal days are paid as overtime; rest days and public holidays follow the Employment Act rates in Payroll → Rates.</p>`;
   const reload = () => {
     attFilter.from = $("#af-from").value;
     attFilter.to = $("#af-to").value;
@@ -329,34 +329,124 @@ async function attendanceTab(body) {
   };
   $("#att-approve")?.addEventListener("click", () => bulk(false));
   $("#att-reject")?.addEventListener("click", () => bulk(true));
-  if (approve) $$("[data-att]", body).forEach((tr) => tr.addEventListener("click", () => editAttendance(list.find((a) => a.id === Number(tr.dataset.att)), () => attendanceTab(body))));
-  $("#add-att")?.addEventListener("click", () => editAttendance(null, () => attendanceTab(body)));
+  $("#upload-att")?.addEventListener("click", () => uploadAttendance(() => attendanceTab(body)));
 }
 
-async function editAttendance(a, done) {
-  const emps = a ? [] : await api("/employees");
-  if (a?.payroll_run_id) return toast("This day is already paid in a locked payroll", true);
-  const c = a?.correction;
+// ---------- attendance file upload ----------
+
+/** Read a CSV / Excel file into rows of text. Dates from Excel come out as "YYYY-MM-DD HH:MM:SS". */
+async function readSheetFile(file) {
+  const name = file.name.toLowerCase();
+  if (/\.xls$/.test(name)) throw new Error("This is an old Excel file (.xls). Open it in Excel and use Save As → Excel Workbook (.xlsx) or CSV, then upload that.");
+  if (/\.xlsx$/.test(name)) {
+    if (!window.readXlsxFile) await loadScript("/vendor/xlsx/read-excel-file.min.js");
+    const sheets = await window.readXlsxFile(file);
+    const list = Array.isArray(sheets) && sheets[0]?.data ? sheets.map((s) => s.data) : [sheets];
+    const best = list.sort((a, b) => b.length - a.length)[0] || [];
+    const p2 = (n) => String(n).padStart(2, "0");
+    const cell = (v) => {
+      if (v == null) return "";
+      if (v instanceof Date) {
+        const t = `${p2(v.getUTCHours())}:${p2(v.getUTCMinutes())}:${p2(v.getUTCSeconds())}`;
+        if (v.getUTCFullYear() < 1901) return t;
+        const d = `${v.getUTCFullYear()}-${p2(v.getUTCMonth() + 1)}-${p2(v.getUTCDate())}`;
+        return t === "00:00:00" ? d : `${d} ${t}`;
+      }
+      return String(v);
+    };
+    return best.map((r) => r.map(cell));
+  }
+  const textData = (await file.text()).replace(/^﻿/, "");
+  const first = textData.split(/\r?\n/, 1)[0];
+  const sep = [",", ";", "\t"].sort((a, b) => first.split(b).length - first.split(a).length)[0];
+  const rows = [];
+  let row = [], val = "", q = false;
+  for (let i = 0; i < textData.length; i++) {
+    const ch = textData[i];
+    if (q) {
+      if (ch === '"' && textData[i + 1] === '"') (val += '"'), i++;
+      else if (ch === '"') q = false;
+      else val += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === sep) row.push(val), (val = "");
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && textData[i + 1] === "\n") i++;
+      row.push(val), rows.push(row), (row = []), (val = "");
+    } else val += ch;
+  }
+  if (val || row.length) row.push(val), rows.push(row);
+  return rows;
+}
+
+function uploadAttendance(done) {
+  let rows = null, plan = null, filename = "";
   openDialog({
-    title: a ? `${a.full_name}, ${fmtDate(a.day)}` : "Add a day",
-    body: `${a ? "" : `<div class="row"><label>Staff <select name="employee_id" required>${options(emps.map((e) => [e.id, e.full_name]), null, { blank: "Choose…" })}</select></label>${field("day", "Date", today(), 'type="date" required')}</div>`}
-      ${c ? `<div class="checks"><strong>They asked for a correction:</strong> ${c.in_time ? `in ${c.in_time}` : ""} ${c.out_time ? `out ${c.out_time}` : ""}<br>${esc(c.reason)}
-        <br><button type="button" class="btn small" id="use-corr">Use these times</button></div>` : ""}
-      <div class="row">${field("in_time", "Clock in", a?.in_time, 'type="time"' + (a ? "" : " required"))}${field("out_time", "Clock out", a?.out_time, 'type="time"')}${field("break_mins", "Break (minutes)", a?.break_mins ?? 60, 'type="number" min="0"')}</div>
-      <label>Day <select name="day_type">${options(Object.entries(DAY_TYPES), a?.day_type || "normal")}</select></label>
-      ${field("note", "Note", a?.note)}`,
+    title: "Upload attendance file",
+    wide: true,
+    submitLabel: "Add to attendance",
+    body: `<p class="muted">Export the attendance from your fingerprint / time clock machine (or its software) and choose the file here.
+        CSV and Excel (.xlsx) files work. The file needs a staff ID or name, and the date and time of each clock in and out.</p>
+      <label>Attendance file <input type="file" name="file" accept=".csv,.txt,.tsv,.xlsx,.xls,text/csv" required /></label>
+      <div id="att-preview"></div>`,
     onSubmit: async (f) => {
-      const body = { in_time: f.in_time.value || undefined, out_time: f.out_time.value || undefined, break_mins: f.break_mins.value, day_type: f.day_type.value, note: f.note.value, clear_correction: !!c };
-      if (a) await api(`/attendance/${a.id}`, { method: "PUT", body });
-      else await api("/attendance", { method: "POST", body: { ...body, employee_id: f.employee_id.value, day: f.day.value } });
-      toast("Saved");
+      if (!plan) throw new Error("Choose the file first");
+      const map = Object.fromEntries($$("[data-person]", f).map((s) => [s.dataset.person, Number(s.value) || 0]));
+      const r = await api("/attendance/import", {
+        method: "POST",
+        body: { rows, map, filename, replace: f.replace.checked, approve: f.approve.checked, default_break_mins: f.default_break.value },
+      });
+      const notes = [];
+      if (r.missing_out) notes.push(`${r.missing_out} with no clock-out`);
+      if (r.skipped.no_staff) notes.push(`${r.skipped.no_staff} left out (no staff chosen)`);
+      if (r.skipped.paid) notes.push(`${r.skipped.paid} already paid, not changed`);
+      if (r.skipped.kept) notes.push(`${r.skipped.kept} already there, kept`);
+      toast(`${r.added} day(s) added${notes.length ? ": " + notes.join(", ") : ""}`);
+      attFilter.from = r.from;
+      attFilter.to = r.to;
+      attFilter.status = f.approve.checked ? "" : "pending";
       done();
     },
   });
-  $("#use-corr")?.addEventListener("click", () => {
-    const f = $("#dialog form");
-    if (c.in_time) f.in_time.value = c.in_time;
-    if (c.out_time) f.out_time.value = c.out_time;
+  const form = $("#dialog form");
+  const box = $("#att-preview", form);
+  const render = () => {
+    const unmatched = plan.people.filter((p) => !p.employee_id).length;
+    const staffOpts = (sel) => options(plan.employees.map((e) => [e.id, `${e.full_name}${e.emp_no ? ` (${e.emp_no})` : ""}${e.active ? "" : " – left"}`]), sel, { blank: "Leave out" });
+    const recs = plan.records;
+    const byEmp = Object.fromEntries(plan.employees.map((e) => [e.id, e.full_name]));
+    box.innerHTML = `<div class="checks">Found <strong>${recs.length}</strong> day(s) for <strong>${plan.people.length}</strong> person(s), ${fmtDate(plan.from)} to ${fmtDate(plan.to)}.
+        <div class="sub">Read as ${plan.layout === "punch" ? "one row per clock-in/out" : "one row per day"}${plan.month_first ? ", dates month-first" : ""}${plan.skipped ? ` · ${plan.skipped} row(s) without a usable date or time were skipped` : ""}.</div></div>
+      <h3>Who is who ${unmatched ? `<span class="badge warn">${unmatched} to match</span>` : ""}</h3>
+      <p class="muted">Matched by staff number or name. Pick the right person for anyone not matched; it's remembered for next time.</p>
+      <div class="table-wrap"><table><thead><tr><th>In the file</th><th>Staff member</th></tr></thead><tbody>
+        ${plan.people.map((p) => `<tr><td>${esc(p.id_text || "")}${p.id_text && p.name ? " · " : ""}${esc(p.name || "")}</td>
+          <td><select data-person="${esc(p.key)}">${staffOpts(p.employee_id)}</select></td></tr>`).join("")}</tbody></table></div>
+      <h3>Days</h3>
+      <div class="table-wrap" style="max-height:260px;overflow:auto"><table><thead><tr><th>Date</th><th>Person</th><th>In</th><th>Out</th><th class="num">Break</th><th></th></tr></thead><tbody>
+        ${recs.slice(0, 300).map((r) => `<tr><td>${fmtDate(r.day)}</td><td>${esc(byEmp[r.employee_id] || r.name || r.id_text)}</td><td>${r.in_time}</td>
+          <td>${r.out_time || '<span class="badge warn">missing</span>'}</td><td class="num">${r.break_mins ?? ""}</td>
+          <td>${r.existing === "paid" ? badge("Already paid") : r.existing ? badge("Already there", "warn") : ""}</td></tr>`).join("")}
+        ${recs.length > 300 ? `<tr><td colspan="6" class="muted">…and ${recs.length - 300} more</td></tr>` : ""}</tbody></table></div>
+      <label>Break when the file doesn't show one (minutes; a rostered shift's break is used first) <input type="number" name="default_break" min="0" value="60" /></label>
+      <label class="check"><input type="checkbox" name="replace" checked /> Replace days already in the system for these people (days in a locked payroll are never changed)</label>
+      <label class="check"><input type="checkbox" name="approve" /> Approve them straight away (otherwise they wait in "To approve")</label>`;
+  };
+  form.file.addEventListener("change", async () => {
+    const file = form.file.files[0];
+    plan = rows = null;
+    showFormError(form, "");
+    if (!file) return (box.innerHTML = "");
+    box.innerHTML = `<p class="muted">Reading ${esc(file.name)}…</p>`;
+    try {
+      filename = file.name;
+      rows = await readSheetFile(file);
+      plan = await api("/attendance/import/preview", { method: "POST", body: { rows } });
+      render();
+    } catch (e) {
+      box.innerHTML = "";
+      rows = null;
+      showFormError(form, e.message);
+    }
   });
 }
 

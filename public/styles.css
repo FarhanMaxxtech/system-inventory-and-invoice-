@@ -492,3 +492,12 @@ a { color: var(--text); }
 .brand-logo.big { width: 210px; margin: 4px auto 0; }
 .brand-row .legal-name { padding-left: 2px; }
 .login-brand { gap: 10px; }
+
+/* Busy button: spinner in place of the label while the click is being saved. */
+.btn.busy, button.busy { position: relative; color: transparent !important; opacity: 1; cursor: progress; }
+.btn.busy::after, button.busy::after {
+  content: ""; position: absolute; inset: 0; margin: auto; width: 1em; height: 1em; border-radius: 50%;
+  border: 2px solid currentColor; border-color: var(--muted) var(--muted) var(--muted) transparent; animation: spin .7s linear infinite;
+}
+.btn.primary.busy::after { border-color: var(--accent-text) var(--accent-text) var(--accent-text) transparent; }
+@keyframes spin { to { transform: rotate(360deg); } }

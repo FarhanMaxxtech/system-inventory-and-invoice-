@@ -39,9 +39,9 @@ registerView("me", {
       ${tableHtml([["link", "Month", "html"], ["gross", "Gross", "money"], ["net", "Net pay", "money"]],
         slips.map((s) => ({ ...s, link: `<a href="#/me/payslip/${s.id}">${monthName(s.period)}</a>` })), { empty: "No payslips yet." })}
       <h2 class="section">My attendance (last 31 days)</h2>
-      ${tableHtml([["day", "Date", "date"], ["in_time", "In"], ["out_time", "Out"], ["worked_hours", "Hours", "num"], ["st", "Status", "html"], ["act", "", "html"]],
-        me.attendance.map((a) => ({ ...a, st: badge(...ATT_STATUS[a.status]) + (a.correction ? " " + badge("Correction asked", "warn") : ""),
-          act: a.payroll_run_id ? "" : `<button class="btn ghost small" data-fix="${a.id}">Something wrong?</button>` })), { empty: "Nothing yet." })}
+      ${tableHtml([["day", "Date", "date"], ["in_time", "In"], ["out_time", "Out"], ["worked_hours", "Hours", "num"], ["st", "Status", "html"]],
+        me.attendance.map((a) => ({ ...a, st: badge(...ATT_STATUS[a.status]) })), { empty: "Nothing yet." })}
+      <p class="muted small-print">Attendance comes from the time clock. If a day looks wrong, tell your manager.</p>
       <div id="my-eotm"></div>
       <p><button class="btn ghost" id="my-incident">Report an incident or accident</button></p>
       <p class="muted small-print">Bank account on file: ${esc(e.bank_name || "—")} ${esc(e.bank_account || "")}. Tell HR if anything here is wrong.</p>`;
@@ -79,22 +79,5 @@ registerView("me", {
       await api(`/leave-requests/${b.dataset.cancel}/cancel`, { method: "POST" });
       route();
     }));
-    $$("[data-fix]").forEach((b) =>
-      b.addEventListener("click", () => {
-        const a = me.attendance.find((x) => x.id === Number(b.dataset.fix));
-        openDialog({
-          title: `Correct ${fmtDate(a.day)}`,
-          body: `<p class="muted">Your manager will check and approve the change.</p>
-            <div class="row"><label>Clock in <input type="time" name="in_time" value="${a.in_time || ""}" /></label><label>Clock out <input type="time" name="out_time" value="${a.out_time || ""}" /></label></div>
-            <label>What happened? <input name="reason" required placeholder="e.g. forgot to clock out" /></label>`,
-          submitLabel: "Send",
-          onSubmit: async (f) => {
-            await api(`/me/attendance/${a.id}/correction`, { method: "POST", body: { in_time: f.in_time.value, out_time: f.out_time.value, reason: f.reason.value } });
-            toast("Sent to your manager");
-            route();
-          },
-        });
-      })
-    );
   },
 });

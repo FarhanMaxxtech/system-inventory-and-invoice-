@@ -343,39 +343,56 @@ router.get("/counts/:id", requirePerm("counts.enter"), async (req, res) => {
   res.json(count);
 });
 
+/** Write counted quantities and reasons for many lines in one statement (one trip to the database). */
+async function saveCountLines(db, id, lines, username) {
+  if (!Array.isArray(lines) || !lines.length) return;
+  const ids = [], counted = [], reasons = [];
+  for (const l of lines) {
+    ids.push(Number(l.id));
+    counted.push(l.counted === "" || l.counted == null ? null : parseNumber(l.counted, "counted"));
+    reasons.push(text(l.reason) || null);
+  }
+  await db.query(
+    `UPDATE stock_count_lines l SET counted = v.counted, reason = v.reason, counted_by = $4
+     FROM unnest($1::int[], $2::numeric[], $3::text[]) AS v(id, counted, reason)
+     WHERE l.id = v.id AND l.count_id = $5`,
+    [ids, counted, reasons, username, id]
+  );
+}
+
+/** Lock a count and check the user may still change its lines. */
+async function lockEditableCount(db, req, id) {
+  const { rows } = await db.query("SELECT * FROM stock_counts WHERE id = $1 FOR UPDATE", [id]);
+  if (!rows.length) throw new HttpError(404, "Stock count not found");
+  if (rows[0].status !== "open" && !(rows[0].status === "submitted" && can(req.user.role, "counts.approve"))) {
+    throw new HttpError(400, "This count can no longer be changed");
+  }
+  return rows[0];
+}
+
 // Save counted quantities: { lines: [{ id, counted, reason }] }
 router.put("/counts/:id", requirePerm("counts.enter"), async (req, res) => {
   const id = idParam(req.params.id);
-  const lines = Array.isArray(req.body?.lines) ? req.body.lines : [];
   await withTransaction(async (db) => {
-    const { rows } = await db.query("SELECT status FROM stock_counts WHERE id = $1 FOR UPDATE", [id]);
-    if (!rows.length) throw new HttpError(404, "Stock count not found");
-    if (rows[0].status !== "open" && !(rows[0].status === "submitted" && can(req.user.role, "counts.approve"))) {
-      throw new HttpError(400, "This count can no longer be changed");
-    }
-    for (const l of lines) {
-      const counted = l.counted === "" || l.counted == null ? null : parseNumber(l.counted, "counted");
-      await db.query(
-        "UPDATE stock_count_lines SET counted = $1, reason = $2, counted_by = $3 WHERE id = $4 AND count_id = $5",
-        [counted, text(l.reason) || null, req.user.username, Number(l.id), id]
-      );
-    }
+    await lockEditableCount(db, req, id);
+    await saveCountLines(db, id, req.body?.lines, req.user.username);
   });
-  res.json(await loadCount(pool, req, id));
+  res.json({ ok: true });
 });
 
+// Submit. The sheet's latest numbers can come with it ({ lines }), so it is one click and one request.
 router.post("/counts/:id/submit", requirePerm("counts.enter"), async (req, res) => {
   const id = idParam(req.params.id);
   await withTransaction(async (db) => {
-    const { rows } = await db.query("SELECT status FROM stock_counts WHERE id = $1 FOR UPDATE", [id]);
-    if (!rows.length) throw new HttpError(404, "Stock count not found");
-    if (rows[0].status !== "open") throw new HttpError(400, "This count was already submitted");
+    const c = await lockEditableCount(db, req, id);
+    if (c.status !== "open") throw new HttpError(400, "This count was already submitted");
+    await saveCountLines(db, id, req.body?.lines, req.user.username);
     const { rows: missing } = await db.query("SELECT count(*)::int AS n FROM stock_count_lines WHERE count_id = $1 AND counted IS NULL", [id]);
     if (missing[0].n) throw new HttpError(400, `${missing[0].n} item(s) have not been counted yet`);
     await db.query("UPDATE stock_counts SET status = 'submitted', submitted_by = $1, submitted_at = now() WHERE id = $2", [req.user.username, id]);
     await audit(db, req.user, "count.submit", "stock_count", id);
   });
-  res.json(await loadCount(pool, req, id));
+  res.json({ ok: true });
 });
 
 // Approving posts one adjustment per line with a variance. Movements recorded since the
@@ -386,28 +403,46 @@ router.post("/counts/:id/approve", requirePerm("counts.approve"), async (req, re
     const { rows } = await db.query("SELECT * FROM stock_counts WHERE id = $1 FOR UPDATE", [id]);
     if (!rows.length) throw new HttpError(404, "Stock count not found");
     const c = rows[0];
+    if (c.status !== "open" && c.status !== "submitted") throw new HttpError(400, "This count is already closed");
+    await saveCountLines(db, id, req.body?.lines, req.user.username);
     if (c.status === "open") {
       const { rows: missing } = await db.query("SELECT count(*)::int AS n FROM stock_count_lines WHERE count_id = $1 AND counted IS NULL", [id]);
       if (missing[0].n) throw new HttpError(400, `${missing[0].n} item(s) have not been counted yet`);
-    } else if (c.status !== "submitted") throw new HttpError(400, "This count is already closed");
-    const { rows: lines } = await db.query("SELECT * FROM stock_count_lines WHERE count_id = $1 AND counted <> expected AND item_id IS NOT NULL", [id]);
-    let adjusted = 0;
-    let value = 0;
+    }
+    // Lock every item with a difference, then post all of them in one statement (same result as
+    // one moveStock per line: quantity changes, average cost stays, one stock history row each).
+    const { rows: lines } = await db.query(
+      `SELECT l.item_id, l.counted, l.expected, l.reason, i.qty, i.avg_cost, i.name
+       FROM stock_count_lines l JOIN items i ON i.id = l.item_id
+       WHERE l.count_id = $1 AND l.counted <> l.expected
+       ORDER BY l.item_id FOR UPDATE OF i`,
+      [id]
+    );
+    const posts = [];
     for (const l of lines) {
-      const { rows: cur } = await db.query("SELECT qty FROM items WHERE id = $1", [l.item_id]);
-      if (!cur.length) continue;
       let change = round2(l.counted - l.expected);
-      if (cur[0].qty + change < 0) change = -cur[0].qty;
-      if (!change) continue;
-      await moveStock(db, l.item_id, change, {
-        reason: "count", note: `${c.name}${l.reason ? ": " + l.reason : ""}`, username: req.user.username, refType: "stock_count", refId: id,
-      });
-      adjusted++;
-      value += change * l.unit_cost;
+      if (l.qty + change < 0) change = -l.qty;
+      if (change) posts.push({ ...l, change, after: round2(l.qty + change) });
+    }
+    let value = 0;
+    if (posts.length) {
+      await db.query(
+        `WITH v AS (SELECT * FROM unnest($1::int[], $2::numeric[]) AS v(item_id, qty_after))
+         UPDATE items i SET qty = v.qty_after, updated_at = now() FROM v WHERE i.id = v.item_id`,
+        [posts.map((p) => p.item_id), posts.map((p) => p.after)]
+      );
+      await db.query(
+        `INSERT INTO stock_movements (item_id, item_name, change, qty_after, reason, note, username, unit_cost, value, ref_type, ref_id, avg_cost_before)
+         SELECT v.item_id, v.name, v.change, v.qty_after, 'count', v.note, $7, v.cost, round(v.change * v.cost, 2), 'stock_count', $8, v.cost
+         FROM unnest($1::int[], $2::text[], $3::numeric[], $4::numeric[], $5::text[], $6::numeric[]) AS v(item_id, name, change, qty_after, note, cost)`,
+        [posts.map((p) => p.item_id), posts.map((p) => p.name), posts.map((p) => p.change), posts.map((p) => p.after),
+          posts.map((p) => `${c.name}${p.reason ? ": " + p.reason : ""}`), posts.map((p) => p.avg_cost), req.user.username, id]
+      );
+      value = posts.reduce((s, p) => s + p.change * p.avg_cost, 0);
     }
     await db.query("UPDATE stock_counts SET status = 'approved', approved_by = $1, approved_at = now() WHERE id = $2", [req.user.username, id]);
-    await audit(db, req.user, "count.approve", "stock_count", id, { adjusted, variance_value: round2(value) });
-    return { adjusted, variance_value: round2(value) };
+    await audit(db, req.user, "count.approve", "stock_count", id, { adjusted: posts.length, variance_value: round2(value) });
+    return { adjusted: posts.length, variance_value: round2(value) };
   });
   res.json(result);
 });

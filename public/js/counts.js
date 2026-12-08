@@ -92,31 +92,29 @@ async function loadCountSheet(main, id) {
   });
   const collect = () =>
     $$("tbody tr", main).map((tr) => ({ id: Number(tr.dataset.id), counted: $("[name=counted]", tr)?.value ?? null, reason: $("[name=reason]", tr)?.value ?? null }));
-  const save = async (quiet) => {
-    await api(`/counts/${id}`, { method: "PUT", body: { lines: collect() } });
-    if (!quiet) toast("Saved");
-  };
-  $("#cs-save")?.addEventListener("click", () => save().catch((e) => toast(e.message, true)));
-  $("#cs-submit")?.addEventListener("click", async () => {
-    try {
-      await save(true);
-      await api(`/counts/${id}/submit`, { method: "POST" });
+  // Each button is one request: the latest numbers travel with Submit and Approve.
+  $("#cs-save")?.addEventListener("click", (e) =>
+    busy(e.currentTarget, async () => {
+      await api(`/counts/${id}`, { method: "PUT", body: { lines: collect() } });
+      toast("Saved");
+    }).catch((err) => toast(err.message, true))
+  );
+  $("#cs-submit")?.addEventListener("click", (e) =>
+    busy(e.currentTarget, async () => {
+      await api(`/counts/${id}/submit`, { method: "POST", body: { lines: collect() } });
       toast("Count submitted for approval");
-      loadCountSheet(main, id);
-    } catch (e) {
-      toast(e.message, true);
-    }
-  });
-  $("#cs-approve")?.addEventListener("click", async () => {
-    try {
-      if (editable) await save(true);
-      if (!(await confirmDialog("Approve count", "Post all differences to stock? Each one is written to the stock history.", { okLabel: "Approve & post" }))) return;
-      const r = await api(`/counts/${id}/approve`, { method: "POST" });
+      await loadCountSheet(main, id);
+    }).catch((err) => toast(err.message, true))
+  );
+  $("#cs-approve")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const lines = editable ? collect() : undefined;
+    if (!(await confirmDialog("Approve count", "Post all differences to stock? Each one is written to the stock history.", { okLabel: "Approve & post" }))) return;
+    await busy(btn, async () => {
+      const r = await api(`/counts/${id}/approve`, { method: "POST", body: { lines } });
       toast(`Approved: ${r.adjusted} item(s) adjusted`);
-      loadCountSheet(main, id);
-    } catch (e) {
-      toast(e.message, true);
-    }
+      await loadCountSheet(main, id);
+    }).catch((err) => toast(err.message, true));
   });
   $("#cs-cancel")?.addEventListener("click", async () => {
     if (!(await confirmDialog("Cancel count", "Cancel this count? Nothing will be posted.", { okLabel: "Cancel count" }))) return;

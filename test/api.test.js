@@ -866,3 +866,83 @@ test("Employee of the Month: scoring, review, nominations and approval", async (
   assert.equal((await call("GET", `/reports/eotm_history?from=2026-01-01&to=2027-12-31`, { token: adminToken })).status, 200);
   assert.equal((await call("GET", "/eotm", { token: siti })).status, 403);
 });
+
+test("attendance file upload: punches and daily layouts, staff matching, replace", async () => {
+  const emps = (await call("GET", "/employees", { token: adminToken })).data;
+  const siti = emps.find((e) => e.full_name === "Siti Aminah");
+  const lee = emps.find((e) => e.full_name === "Lee Wei");
+  const rows = [
+    ["Attendance report"],
+    ["No.", "AC-No.", "Name", "Time", "State"],
+    ["1", "1", "SITI", "04/01/2027 08:58:10", "C/In"],
+    ["2", "1", "SITI", "04/01/2027 13:00", "C/Out"],
+    ["3", "1", "SITI", "04/01/2027 14:00", "C/In"],
+    ["4", "1", "SITI", "04/01/2027 18:00", "C/Out"],
+    ["5", "77", "Lee Wei", "04/01/2027 10:00", "C/In"],
+    ["6", "77", "Lee Wei", "04/01/2027 10:01", "C/In"],
+    ["7", "77", "Lee Wei", "05/01/2027 10:00", "C/In"],
+    ["8", "77", "Lee Wei", "05/01/2027 7:30 PM", "C/Out"],
+  ];
+  const prev = await call("POST", "/attendance/import/preview", { token: adminToken, body: { rows } });
+  assert.equal(prev.status, 200);
+  assert.equal(prev.data.records.length, 3);
+  assert.equal(prev.data.people.find((p) => p.key === "1").employee_id, null, "device ID 1 isn't a staff number");
+  assert.equal(prev.data.people.find((p) => p.key === "77").employee_id, lee.id, "matched by name");
+  assert.equal((await call("POST", "/attendance/import/preview", { token: staffToken, body: { rows } })).status, 403);
+
+  const imp = await call("POST", "/attendance/import", { token: adminToken, body: { rows, map: { 1: siti.id }, filename: "attlog.csv", default_break_mins: 60 } });
+  assert.equal(imp.status, 200);
+  assert.equal(imp.data.added, 3);
+  assert.equal(imp.data.missing_out, 1);
+  let list = (await call("GET", "/attendance?from=2027-01-04&to=2027-01-05", { token: adminToken })).data;
+  const s1 = list.find((a) => a.employee_id === siti.id);
+  assert.equal(s1.in_time, "08:58");
+  assert.equal(s1.out_time, "18:00");
+  assert.equal(s1.break_mins, 60, "break from the two middle punches");
+  assert.equal(s1.worked_hours, 8.03);
+  assert.equal(s1.status, "pending");
+  assert.equal(s1.source, "import");
+  const l1 = list.find((a) => a.employee_id === lee.id && a.day === "2027-01-04");
+  assert.equal(l1.status, "open", "single punch: no clock-out");
+  const l2 = list.find((a) => a.employee_id === lee.id && a.day === "2027-01-05");
+  assert.equal(l2.break_mins, 60, "default break");
+  assert.equal(l2.worked_hours, 8.5);
+
+  // Next upload: device ID 1 is remembered; a daily file replaces Lee's days and can approve straight away.
+  assert.equal((await call("POST", "/attendance/import/preview", { token: adminToken, body: { rows } })).data.people.find((p) => p.key === "1").employee_id, siti.id);
+  const daily = [
+    ["Emp ID", "Employee Name", "Department", "Date", "Clock In", "Clock Out"],
+    ["", "Lee Wei", "Bar", "2027-01-04", "9:00 AM", "6:00 PM"],
+    ["", "Nobody Here", "Bar", "2027-01-04", "9:00", "18:00"],
+  ];
+  const imp2 = await call("POST", "/attendance/import", { token: adminToken, body: { rows: daily, approve: true, default_break_mins: 30 } });
+  assert.equal(imp2.data.added, 1);
+  assert.equal(imp2.data.replaced, 1);
+  assert.equal(imp2.data.skipped.no_staff, 1);
+  list = (await call("GET", "/attendance?from=2027-01-04&to=2027-01-04", { token: adminToken })).data;
+  const l1b = list.filter((a) => a.employee_id === lee.id);
+  assert.equal(l1b.length, 1);
+  assert.equal(l1b[0].status, "approved");
+  assert.equal(l1b[0].worked_hours, 8.5);
+  assert.equal((await call("POST", "/attendance/import", { token: adminToken, body: { rows: [["a", "b"], ["1", "2"]] } })).status, 400);
+});
+
+test("stock count: one-click submit and approve carry the numbers", async () => {
+  const c = (await call("POST", "/counts", { token: adminToken, body: { category: "Dairies" } })).data;
+  const sheet = (await call("GET", `/counts/${c.id}`, { token: adminToken })).data;
+  const before = (await call("GET", "/items", { token: adminToken })).data;
+  const lines = sheet.lines.map((l, i) => ({ id: l.id, counted: i === 0 ? l.expected + 2 : l.expected, reason: i === 0 ? "found extra" : "" }));
+  assert.equal((await call("PUT", `/counts/${c.id}`, { token: adminToken, body: { lines: [{ id: lines[0].id, counted: 1 }] } })).status, 200);
+  const sub = await call("POST", `/counts/${c.id}/submit`, { token: adminToken, body: { lines } });
+  assert.equal(sub.status, 200);
+  const ap = await call("POST", `/counts/${c.id}/approve`, { token: adminToken, body: { lines } });
+  assert.equal(ap.data.adjusted, 1);
+  const item = (await call("GET", "/items", { token: adminToken })).data.find((i) => i.id === sheet.lines[0].item_id);
+  assert.equal(item.qty, before.find((i) => i.id === item.id).qty + 2);
+  const mv = (await call("GET", `/movements?item_id=${item.id}&limit=1`, { token: adminToken })).data[0];
+  assert.equal(mv.reason, "count");
+  assert.equal(mv.change, 2);
+  assert.match(mv.note, /found extra/);
+  assert.equal(mv.value, Math.round(2 * item.avg_cost * 100) / 100);
+  assert.equal((await call("POST", `/counts/${c.id}/approve`, { token: adminToken })).status, 400, "already closed");
+});

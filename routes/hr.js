@@ -376,35 +376,31 @@ const ATT_SELECT = `SELECT a.*, e.full_name, e.emp_no,
     to_char(s.start_time, 'HH24:MI') AS shift_start, to_char(s.end_time, 'HH24:MI') AS shift_end
   FROM attendance a JOIN employees e ON e.id = a.employee_id LEFT JOIN shifts s ON s.id = a.shift_id`;
 
-/** Work out hours, overtime, lateness and early leaving for a record. */
-async function recompute(db, id) {
-  const { rows } = await db.query(
-    `SELECT a.*, e.normal_hours_per_day, s.start_time, s.end_time, s.break_mins AS shift_break
-     FROM attendance a JOIN employees e ON e.id = a.employee_id LEFT JOIN shifts s ON s.id = a.shift_id WHERE a.id = $1`,
-    [id]
-  );
-  const a = rows[0];
-  if (!a || !a.clock_in) return;
+/** Work out hours, overtime, lateness and early leaving for records, all in one statement. */
+async function recomputeMany(db, ids) {
+  if (!ids.length) return;
   const grace = Number((await getSettings(db)).late_grace_mins) || 0;
-  const minsOfDay = async (ts) =>
-    (await db.query(`SELECT extract(hour FROM ($1::timestamptz AT TIME ZONE '${TZ}')) * 60 + extract(minute FROM ($1::timestamptz AT TIME ZONE '${TZ}')) AS m`, [ts])).rows[0].m;
-  const toMins = (t) => (t ? Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5)) : null);
-  let late = 0, early = 0, worked = null, ot = 0;
-  if (a.start_time) {
-    const diff = (await minsOfDay(a.clock_in)) - toMins(a.start_time);
-    late = diff > grace ? diff : 0;
-  }
-  if (a.clock_out) {
-    worked = Math.max(0, (new Date(a.clock_out) - new Date(a.clock_in)) / 3600000 - (a.break_mins || 0) / 60);
-    worked = round2(worked);
-    ot = round2(Math.max(0, worked - Number(a.normal_hours_per_day || 8)));
-    if (a.end_time && toMins(a.end_time) > toMins(a.start_time)) {
-      const diff = toMins(a.end_time) - (await minsOfDay(a.clock_out));
-      early = diff > 0 && diff < 12 * 60 ? diff : 0;
-    }
-  }
-  await db.query("UPDATE attendance SET late_mins = $1, early_mins = $2, worked_hours = $3, ot_hours = $4 WHERE id = $5", [Math.round(late), Math.round(early), worked, ot, id]);
+  const mins = (col) => `(extract(hour FROM ${col}) * 60 + extract(minute FROM ${col}))`;
+  await db.query(
+    `UPDATE attendance a SET
+       late_mins = CASE WHEN x.start_m IS NOT NULL AND x.in_m - x.start_m > $2 THEN round(x.in_m - x.start_m) ELSE 0 END,
+       early_mins = CASE WHEN x.out_m IS NOT NULL AND x.end_m > x.start_m AND x.end_m - x.out_m > 0 AND x.end_m - x.out_m < 720
+                         THEN round(x.end_m - x.out_m) ELSE 0 END,
+       worked_hours = x.worked,
+       ot_hours = CASE WHEN x.worked IS NULL THEN 0 ELSE round(GREATEST(0, x.worked - x.nh), 2) END
+     FROM (SELECT a.id, COALESCE(e.normal_hours_per_day, 8) AS nh,
+             ${mins(`(a.clock_in AT TIME ZONE '${TZ}')`)} AS in_m,
+             ${mins(`(a.clock_out AT TIME ZONE '${TZ}')`)} AS out_m,
+             ${mins("s.start_time")} AS start_m, ${mins("s.end_time")} AS end_m,
+             CASE WHEN a.clock_out IS NULL THEN NULL
+                  ELSE round(GREATEST(0, extract(epoch FROM a.clock_out - a.clock_in) / 3600 - a.break_mins / 60.0)::numeric, 2) END AS worked
+           FROM attendance a JOIN employees e ON e.id = a.employee_id LEFT JOIN shifts s ON s.id = a.shift_id
+           WHERE a.id = ANY($1::int[]) AND a.clock_in IS NOT NULL) x
+     WHERE a.id = x.id`,
+    [ids, grace]
+  );
 }
+const recompute = (db, id) => recomputeMany(db, [id]);
 
 /** Clock in, or out if already in. Used by the staff page and the kiosk. */
 async function clock(db, emp, source, username) {
@@ -513,6 +509,104 @@ router.post("/attendance/approve", requirePerm("attendance.approve"), async (req
   );
   await audit(null, req.user, reject ? "attendance.reject" : "attendance.approve", "attendance", null, { ids: rows.map((r) => r.id) });
   res.json({ updated: rows.length, skipped: ids.length - rows.length });
+});
+
+// ---------- attendance file upload ----------
+// The browser reads the time clock's file (CSV or Excel) into rows; the server works out the days.
+
+const { parseAttendance, matchEmployees } = require("../lib/attendanceImport");
+const MAX_IMPORT_ROWS = 50000;
+
+async function importPlan(db, body) {
+  const rows = Array.isArray(body?.rows) ? body.rows.slice(0, MAX_IMPORT_ROWS) : [];
+  const parsed = parseAttendance(rows);
+  if (parsed.error) throw new HttpError(400, parsed.error);
+  if (!parsed.records.length) throw new HttpError(400, "No clock-in times found in this file");
+  const { rows: employees } = await db.query("SELECT id, emp_no, full_name, preferred_name, status FROM employees ORDER BY full_name");
+  const remembered = (await getSettings(db)).attendance_clock_ids || {};
+  const matched = matchEmployees(parsed.records, employees, remembered);
+  // Choices made on screen win: { "<key from file>": employee id, or 0 to leave out }.
+  const chosen = body?.map && typeof body.map === "object" ? body.map : {};
+  for (const [k, v] of Object.entries(chosen)) if (k in matched) matched[k] = Number(v) && employees.some((e) => e.id === Number(v)) ? Number(v) : null;
+  const days = parsed.records.map((r) => r.day).sort();
+  const from = days[0], to = days[days.length - 1];
+  const { rows: existing } = await db.query(
+    "SELECT employee_id, day::text AS day, bool_or(payroll_run_id IS NOT NULL) AS paid FROM attendance WHERE day BETWEEN $1 AND $2 GROUP BY employee_id, day",
+    [from, to]
+  );
+  const ex = new Map(existing.map((e) => [`${e.employee_id}|${e.day}`, e]));
+  const records = parsed.records.map((r) => {
+    const employee_id = matched[r.key] ?? null;
+    const e = employee_id && ex.get(`${employee_id}|${r.day}`);
+    return { ...r, employee_id, existing: e ? (e.paid ? "paid" : "yes") : null };
+  });
+  const people = [...new Map(parsed.records.map((r) => [r.key, { key: r.key, id_text: r.id_text, name: r.name, employee_id: matched[r.key] ?? null }])).values()];
+  return {
+    layout: parsed.layout, columns: parsed.columns, month_first: parsed.month_first, skipped: parsed.skipped, from, to, people, records,
+    employees: employees.map((e) => ({ id: e.id, emp_no: e.emp_no, full_name: e.full_name, active: e.status === "active" })),
+  };
+}
+
+router.post("/attendance/import/preview", requirePerm("attendance.approve"), async (req, res) => {
+  res.json(await importPlan(pool, req.body));
+});
+
+// { rows, map, replace, approve, default_break_mins }
+router.post("/attendance/import", requirePerm("attendance.approve"), async (req, res) => {
+  const b = req.body || {};
+  const replace = b.replace !== false;
+  const approve = !!b.approve;
+  const defaultBreak = Math.max(0, Math.min(600, Math.round(Number(b.default_break_mins) || 0)));
+  const result = await withTransaction(async (db) => {
+    const plan = await importPlan(db, b);
+    const use = plan.records.filter((r) => r.employee_id && r.existing !== "paid" && (replace || !r.existing));
+    const skipped = {
+      no_staff: plan.records.filter((r) => !r.employee_id).length,
+      paid: plan.records.filter((r) => r.employee_id && r.existing === "paid").length,
+      kept: replace ? 0 : plan.records.filter((r) => r.employee_id && r.existing === "yes").length,
+    };
+    let replaced = 0;
+    if (use.length && replace) {
+      ({ rowCount: replaced } = await db.query(
+        `DELETE FROM attendance a USING unnest($1::int[], $2::date[]) AS v(emp, day)
+         WHERE a.employee_id = v.emp AND a.day = v.day AND a.payroll_run_id IS NULL`,
+        [use.map((r) => r.employee_id), use.map((r) => r.day)]
+      ));
+    }
+    let ids = [];
+    if (use.length) {
+      const { rows } = await db.query(
+        `INSERT INTO attendance (employee_id, day, shift_id, clock_in, clock_out, break_mins, day_type, status, source, note, approved_by, approved_at)
+         SELECT v.emp, v.day,
+           (SELECT s.id FROM shifts s WHERE s.employee_id = v.emp AND s.day = v.day ORDER BY s.start_time LIMIT 1),
+           (v.day::text || ' ' || v.tin)::timestamp AT TIME ZONE '${TZ}',
+           CASE WHEN v.tout IS NULL THEN NULL
+                ELSE (v.day::text || ' ' || v.tout)::timestamp AT TIME ZONE '${TZ}' + CASE WHEN v.tout::time < v.tin::time THEN interval '1 day' ELSE interval '0' END END,
+           COALESCE(v.brk, (SELECT s.break_mins FROM shifts s WHERE s.employee_id = v.emp AND s.day = v.day ORDER BY s.start_time LIMIT 1), $6),
+           CASE WHEN EXISTS (SELECT 1 FROM public_holidays h WHERE h.day = v.day) THEN 'public_holiday' ELSE 'normal' END,
+           CASE WHEN v.tout IS NULL THEN 'open' WHEN $7 THEN 'approved' ELSE 'pending' END,
+           'import', $8,
+           CASE WHEN $7 AND v.tout IS NOT NULL THEN $9 END, CASE WHEN $7 AND v.tout IS NOT NULL THEN now() END
+         FROM unnest($1::int[], $2::date[], $3::text[], $4::text[], $5::int[]) AS v(emp, day, tin, tout, brk)
+         RETURNING id`,
+        [use.map((r) => r.employee_id), use.map((r) => r.day), use.map((r) => r.in_time), use.map((r) => r.out_time), use.map((r) => r.break_mins),
+          defaultBreak, approve, textOrNull(b.filename) ? `From ${text(b.filename).slice(0, 120)}` : "From time clock file", req.user.username]
+      );
+      ids = rows.map((r) => r.id);
+      await recomputeMany(db, ids);
+    }
+    // Remember which file ID belongs to which staff member for next time.
+    const remembered = (await getSettings(db)).attendance_clock_ids || {};
+    for (const p of plan.people) if (p.employee_id) remembered[p.key] = p.employee_id;
+    await db.query(
+      `INSERT INTO settings (key, value) VALUES ('attendance_clock_ids', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify(remembered)]
+    );
+    const out = { added: ids.length, replaced, missing_out: use.filter((r) => !r.out_time).length, skipped, from: plan.from, to: plan.to };
+    await audit(db, req.user, "attendance.import", "attendance", null, { file: textOrNull(b.filename), ...out, approved: approve });
+    return out;
+  });
+  res.json(result);
 });
 
 // Kiosk: a shared tablet at the counter, logged in as a manager or cashier.
