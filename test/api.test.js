@@ -328,6 +328,43 @@ test("reports all run and respect permissions", async () => {
   assert.equal(kitchenList.length, 0);
 });
 
+test("stock on hand and valuation can be shown as of a past date", async () => {
+  const item = (await call("POST", "/items", { token: adminToken, body: { cat: "AsOfCat", name: "As-of sugar", unit: "kg", qty: 10, avg_cost: 2 } })).data;
+  await call("POST", `/items/${item.id}/adjust`, { token: adminToken, body: { change: 10, reason: "in", unit_cost: 4 } });
+  await call("POST", `/items/${item.id}/adjust`, { token: adminToken, body: { change: -5, reason: "out" } });
+  // Spread the history over November (Malaysia time).
+  await pool.query("UPDATE items SET created_at = '2026-11-01T10:00:00+08' WHERE id = $1", [item.id]);
+  const { rows: moves } = await pool.query("SELECT id FROM stock_movements WHERE item_id = $1 ORDER BY id", [item.id]);
+  for (const [m, at] of moves.map((m, i) => [m.id, ["2026-11-01T10:00:00+08", "2026-11-10T23:30:00+08", "2026-11-20T09:00:00+08"][i]])) {
+    await pool.query("UPDATE stock_movements SET created_at = $1 WHERE id = $2", [at, m]);
+  }
+  // A later manual cost change must not change the past.
+  await call("PUT", `/items/${item.id}`, { token: adminToken, body: { avg_cost: 9 } });
+
+  const mine = async (date) => {
+    const r = await call("GET", `/reports/stock_on_hand?date=${date}`, { token: adminToken });
+    assert.equal(r.status, 200);
+    assert.equal(r.data.date, date);
+    return r.data.rows.find((x) => x.name === "As-of sugar");
+  };
+  assert.equal(await mine("2026-10-31"), undefined, "not created yet");
+  assert.deepEqual(await mine("2026-11-05").then((r) => [r.qty, r.avg_cost, r.value]), [10, 2, 20]);
+  assert.deepEqual(await mine("2026-11-10").then((r) => [r.qty, r.avg_cost, r.value]), [20, 3, 60], "end of day includes 11:30pm");
+  assert.deepEqual(await mine("2026-11-25").then((r) => [r.qty, r.avg_cost, r.value]), [15, 3, 45]);
+
+  // Older history without the saved cost is worked out from unit costs.
+  await pool.query("UPDATE stock_movements SET avg_cost_before = NULL WHERE item_id = $1", [item.id]);
+  assert.deepEqual(await mine("2026-11-05").then((r) => [r.qty, r.avg_cost]), [10, 2]);
+  assert.deepEqual(await mine("2026-11-15").then((r) => [r.qty, r.avg_cost]), [20, 3]);
+
+  const cat = (await call("GET", "/reports/valuation_by_category?date=2026-11-15", { token: adminToken })).data;
+  assert.equal(cat.rows.find((r) => r.cat === "AsOfCat").value, 60);
+  // No date or a future date means today.
+  const now = (await call("GET", "/reports/stock_on_hand?date=2999-01-01", { token: adminToken })).data;
+  assert.equal(now.rows.find((x) => x.name === "As-of sugar").value, 135);
+  assert.ok((await call("GET", "/reports", { token: adminToken })).data.find((r) => r.key === "stock_on_hand").asOf);
+});
+
 test("audit log records sensitive actions; switched-off users are locked out", async () => {
   const log = (await call("GET", "/audit?limit=500", { token: adminToken })).data;
   const actions = new Set(log.map((l) => l.action));

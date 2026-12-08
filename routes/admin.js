@@ -3,7 +3,7 @@ const express = require("express");
 const bcrypt = require("bcryptjs");
 const { pool } = require("../db");
 const { HttpError, text, parseDate, round2, ROLES, can, requirePerm, audit, getSettings, idParam, forgetUser } = require("../lib/core");
-const { WASTE_REASONS } = require("../lib/stock");
+const { WASTE_REASONS, stockAsOf } = require("../lib/stock");
 const { supplierScores } = require("./purchasing");
 
 const router = express.Router();
@@ -238,11 +238,17 @@ router.get("/dashboard", requirePerm("dashboard.view"), async (req, res) => {
 
 // ---------- reports ----------
 
+// Today's date in Malaysia (YYYY-MM-DD).
+const todayMY = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kuala_Lumpur" });
+
 function range(q) {
   const today = new Date().toISOString().slice(0, 10);
   const from = parseDate(q.from ? String(q.from) : undefined) || `${today.slice(0, 7)}-01`;
   const to = parseDate(q.to ? String(q.to) : undefined) || today;
-  return { from, to };
+  // "As of" reports: one date, today by default, never in the future.
+  const asked = parseDate(q.date ? String(q.date) : undefined);
+  const date = asked && asked < todayMY() ? asked : todayMY();
+  return { from, to, date };
 }
 
 // Each report returns { title, columns: [[key, label, type]], rows, totals? }.
@@ -250,27 +256,30 @@ const REPORTS = {
   stock_on_hand: {
     title: "Stock on hand & valuation",
     perm: "costs.view",
-    async run() {
-      const { rows } = await pool.query(
-        `SELECT i.cat, i.name, i.sku, i.location, i.qty, i.unit, i.batch, i.exp, i.avg_cost,
-                round(i.qty * i.avg_cost, 2) AS value, s.name AS supplier
-         FROM items i LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE i.active ORDER BY i.cat, i.name`
-      );
+    asOf: true,
+    async run({ date }) {
+      const rows = (await stockAsOf(pool, date)).map(({ id, ...r }) => ({ ...r, value: round2(r.qty * r.avg_cost) }));
       return {
         columns: [["cat", "Category"], ["name", "Item"], ["sku", "SKU"], ["location", "Location"], ["qty", "Qty", "num"], ["unit", "Unit"],
           ["batch", "Batch"], ["exp", "Expiry", "date"], ["avg_cost", "Avg cost", "money4"], ["value", "Value", "money"], ["supplier", "Supplier"]],
         rows,
         totals: { value: round2(rows.reduce((s, r) => s + r.value, 0)) },
+        ...(date < todayMY() ? { note: "Qty, avg cost and value are as at the end of the chosen day. Batch, expiry, location and supplier show today's details." } : {}),
       };
     },
   },
   valuation_by_category: {
     title: "Inventory valuation by category",
     perm: "costs.view",
-    async run() {
-      const { rows } = await pool.query(
-        `SELECT cat, count(*)::int AS items, round(sum(qty * avg_cost), 2) AS value FROM items WHERE active GROUP BY cat ORDER BY value DESC`
-      );
+    asOf: true,
+    async run({ date }) {
+      const byCat = new Map();
+      for (const r of await stockAsOf(pool, date)) {
+        const c = byCat.get(r.cat) || byCat.set(r.cat, { cat: r.cat, items: 0, value: 0 }).get(r.cat);
+        c.items += 1;
+        c.value += r.qty * r.avg_cost;
+      }
+      const rows = [...byCat.values()].map((c) => ({ ...c, value: round2(c.value) })).sort((a, b) => b.value - a.value);
       return { columns: [["cat", "Category"], ["items", "Items", "num"], ["value", "Value", "money"]], rows, totals: { value: round2(rows.reduce((s, r) => s + r.value, 0)) } };
     },
   },
@@ -645,7 +654,7 @@ router.get("/reports", (req, res) => {
   res.json(
     Object.entries(REPORTS)
       .filter(([, r]) => can(req.user.role, r.perm || "reports.view"))
-      .map(([key, r]) => ({ key, title: r.title, dated: !!r.dated }))
+      .map(([key, r]) => ({ key, title: r.title, dated: !!r.dated, asOf: !!r.asOf }))
   );
 });
 
@@ -655,7 +664,8 @@ router.get("/reports/:name", async (req, res) => {
   if (!can(req.user.role, r.perm || "reports.view")) throw new HttpError(403, "You don't have access to this report");
   const params = range(req.query);
   const out = await r.run(params);
-  res.json({ key: req.params.name, title: r.title, dated: !!r.dated, ...(r.dated ? params : {}), ...out });
+  const { date, ...period } = params;
+  res.json({ key: req.params.name, title: r.title, dated: !!r.dated, ...(r.dated ? period : {}), ...(r.asOf ? { date } : {}), ...out });
 });
 
 require("./payroll").addReports(REPORTS);
