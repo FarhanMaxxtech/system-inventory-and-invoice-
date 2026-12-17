@@ -184,11 +184,9 @@ Any Node host works (Render, Railway, Fly.io, a VPS). Set the same environment v
 ## Keeping the free Supabase database awake
 
 Supabase pauses free projects after 7 days with no activity. The GitHub Actions
-workflow in `.github/workflows/supabase-keepalive.yml` runs a small query twice a
-week (Monday and Thursday) to prevent that. It needs one repository secret:
-
-- `DATABASE_URL`: the same Postgres connection string Render uses (Supabase:
-  Connect > Session pooler). Add it in GitHub under Settings > Secrets and
-  variables > Actions > New repository secret.
+workflow in `.github/workflows/supabase-keepalive.yml` runs twice a week (Monday
+and Thursday). It calls the live app's `/api/health`, which queries the database,
+so no setup is needed. Optionally, add a `DATABASE_URL` repository secret (the
+Session pooler string Render uses) and it will also query the database directly.
 
 You can run it by hand from the Actions tab ("Supabase keep-alive" > Run workflow).
