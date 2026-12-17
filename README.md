@@ -180,3 +180,15 @@ All endpoints except `/api/health` and `/api/auth/login` need an `Authorization:
 
 Any Node host works (Render, Railway, Fly.io, a VPS). Set the same environment variables as in
 `.env`, run `npm run db:setup` once, and use `npm start` as the start command.
+
+## Keeping the free Supabase database awake
+
+Supabase pauses free projects after 7 days with no activity. The GitHub Actions
+workflow in `.github/workflows/supabase-keepalive.yml` runs a small query twice a
+week (Monday and Thursday) to prevent that. It needs one repository secret:
+
+- `DATABASE_URL`: the same Postgres connection string Render uses (Supabase:
+  Connect > Session pooler). Add it in GitHub under Settings > Secrets and
+  variables > Actions > New repository secret.
+
+You can run it by hand from the Actions tab ("Supabase keep-alive" > Run workflow).
