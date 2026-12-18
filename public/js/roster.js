@@ -185,7 +185,7 @@ async function drawRosterSheet({ start, days, employees, shifts, leave, hol, mar
 
   // Footer
   const fy = ty + tableH + 40;
-  text(`Normal shift: ${NORMAL_SHIFT_HOURS} hours including break. Time beyond that is overtime (OT). OFFICE counts as ${NORMAL_SHIFT_HOURS} hours.`, PAD, fy, font(400, 14), C.muted);
+  text(`Normal shift: ${NORMAL_SHIFT_HOURS} hours including break. Time beyond that is overtime (OT).`, PAD, fy, font(400, 14), C.muted);
   text(`Printed ${fmtDate(today())}`, W - PAD, fy, font(400, 14), C.muted, "right");
   return cv;
 }
@@ -260,7 +260,7 @@ registerView("roster", {
         ${edit ? `<button class="btn" id="copy-week">Copy last week into this week</button>` : ""}
         <button class="btn ghost" id="roster-print">Print</button>
         <button class="btn ghost" id="roster-save">Save as PDF</button></div>
-      <p class="muted">Week of ${fmtDate(start)}. A normal shift is ${NORMAL_SHIFT_HOURS} hours including break; time beyond that shows as OT.${edit ? " Click a box to add a shift or mark OFFICE, OFF-DAY, AL, MC or UPL (OFFICE counts as ${NORMAL_SHIFT_HOURS}h); click a shift to change it." : ""}</p>
+      <p class="muted">Week of ${fmtDate(start)}. A normal shift is ${NORMAL_SHIFT_HOURS} hours including break; time beyond that shows as OT.${edit ? " Click a box to add a shift or mark OFFICE, OFF-DAY, AL, MC or UPL; click a shift to change it." : ""}</p>
       <div class="table-wrap"><table class="roster"><thead><tr><th>Staff</th>
         ${days.map((d) => `<th class="${hol[d.date] ? "ph" : ""}">${d.dow} ${fmtDate(d.date).replace(/,? \d{4}$/, "")}${hol[d.date] ? `<br><small>${esc(hol[d.date])}</small>` : ""}</th>`).join("")}
         <th class="num">Hours</th></tr></thead>
