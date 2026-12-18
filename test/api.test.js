@@ -1034,3 +1034,19 @@ test("cash flow: accounts, money in/out, bank-in with proof, counts and checks",
   assert.equal(dash.cash_accounts, 2);
   assert.equal(typeof dash.cash_on_hand, "number");
 });
+
+test("cash flow: Excel download has a summary and a sheet per account", async () => {
+  const ExcelJS = require("exceljs");
+  const res = await fetch(base + "/cash/export.xlsx", { headers: { Authorization: `Bearer ${adminToken}` } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /spreadsheetml/);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ["Summary", "Cash drawer", "Maybank"]);
+  const ws = wb.getWorksheet("Cash drawer");
+  assert.equal(ws.getRow(4).getCell(1).value, "Date");
+  assert.ok(ws.getRow(6).getCell(1).value instanceof Date, "dates are real dates");
+  assert.equal(ws.getRow(6).getCell(1).numFmt, "d mmm yyyy");
+  assert.ok(ws.getColumn(1).width >= 12);
+  assert.equal((await fetch(base + "/cash/export.xlsx", { headers: { Authorization: `Bearer ${staffToken}` } })).status, 403);
+});
