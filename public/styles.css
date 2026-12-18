@@ -289,12 +289,17 @@ tr.clickable:hover td { background: var(--bg); }
 .emp-form legend { font-weight: 600; padding: 0 6px; }
 .sub-head { font-weight: 600; font-size: .9rem; margin-top: 4px; }
 .roster { border-collapse: collapse; width: 100%; }
-.roster th, .roster td { border: 1px solid var(--border); vertical-align: top; padding: 6px; min-width: 110px; }
-.roster td.emp { min-width: 150px; }
+.roster th, .roster td { border: 1px solid var(--border); vertical-align: top; padding: 6px; min-width: 96px; }
+.roster td.emp { min-width: 120px; }
 .roster th.ph { background: var(--warn-bg); }
 .roster td.cell { cursor: pointer; }
 .roster td.cell:hover { background: var(--bg); }
 .shift-chip { display: block; background: var(--ok-bg); border-radius: 6px; padding: 3px 6px; margin-bottom: 4px; font-size: .85rem; }
+.roster .ot { color: var(--warn); font-weight: 600; }
+.roster td.hours, .roster th:last-child { white-space: nowrap; min-width: 70px; }
+.extra-hours { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 10px 0; }
+.extra-hours .btn { padding: 4px 10px; }
+.extra-hours .ot { color: var(--warn); }
 .leave-chip { display: block; background: var(--warn-bg); color: var(--warn); border-radius: 6px; padding: 3px 6px; margin-bottom: 4px; font-size: .8rem; }
 .kiosk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
 .kiosk-btn { font-size: 1.1rem; padding: 22px 12px; border-radius: 14px; border: 2px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer; text-align: center; }
