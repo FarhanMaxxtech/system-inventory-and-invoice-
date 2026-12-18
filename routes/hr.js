@@ -358,14 +358,14 @@ router.delete("/shifts/:id", requirePerm("roster.edit"), async (req, res) => {
 });
 
 // Mark a day OFF-DAY / AL / MC / UPL. The mark replaces that person's shifts on that day.
-const MARK_KINDS = ["OFF", "AL", "MC", "UPL"];
+const MARK_KINDS = ["OFFICE", "OFF", "AL", "MC", "UPL"];
 router.put("/roster-marks", requirePerm("roster.edit"), async (req, res) => {
   const b = req.body || {};
   const employeeId = Number(b.employee_id) || null;
   const day = parseDate(b.day, "date");
   const kind = String(b.kind || "").toUpperCase();
   if (!employeeId || !day) throw new HttpError(400, "Choose the staff member and the date");
-  if (!MARK_KINDS.includes(kind)) throw new HttpError(400, "Choose OFF-DAY, AL, MC or UPL");
+  if (!MARK_KINDS.includes(kind)) throw new HttpError(400, "Choose OFFICE, OFF-DAY, AL, MC or UPL");
   await pool.query(
     `WITH gone AS (DELETE FROM shifts WHERE employee_id = $1 AND day = $2)
      INSERT INTO roster_marks (employee_id, day, kind, created_by) VALUES ($1, $2, $3, $4)

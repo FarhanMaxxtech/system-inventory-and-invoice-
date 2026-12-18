@@ -21,8 +21,11 @@ const shiftLength = (s) => {
   return mins / 60;
 };
 const shiftOt = (s) => Math.max(0, shiftLength(s) - NORMAL_SHIFT_HOURS);
+const markHours = (marks) => marks.reduce((a, m) => a + (DAY_MARKS[m.kind]?.hours || 0), 0);
 // Day marks instead of a shift (Goda, 2026-12-18): MC and UPL red, AL green, OFF-DAY bold black.
+// OFFICE (office work day) shows solid black and counts as a normal 9-hour day, no OT.
 const DAY_MARKS = {
+  OFFICE: { label: "OFFICE", cls: "mark-office", fg: "#ffffff", bg: "#18181b", hours: NORMAL_SHIFT_HOURS },
   OFF: { label: "OFF-DAY", cls: "mark-off", fg: "#18181b", bg: "#f4f4f5" },
   AL: { label: "AL", cls: "mark-al", fg: "#15803d", bg: "#dcfce7" },
   MC: { label: "MC", cls: "mark-red", fg: "#b91c1c", bg: "#fee2e2" },
@@ -55,7 +58,7 @@ async function drawRosterSheet({ start, days, employees, shifts, leave, hol, mar
     }));
     const mine = shifts.filter((s) => s.employee_id === e.id);
     const tall = Math.max(1, ...cells.map((c) => c.shifts.length * (chipH + gap) + (c.leave.length + (c.mark ? 1 : 0)) * (leaveH + gap)));
-    return { e, cells, h: Math.max(64, tall + cellPad * 2 - gap), total: mine.reduce((a, s) => a + shiftLength(s), 0), ot: mine.reduce((a, s) => a + shiftOt(s), 0) };
+    return { e, cells, h: Math.max(64, tall + cellPad * 2 - gap), total: mine.reduce((a, s) => a + shiftLength(s), 0) + markHours(marks.filter((m) => m.employee_id === e.id)), ot: mine.reduce((a, s) => a + shiftOt(s), 0) };
   });
 
   const topH = 150, footH = 70;
@@ -181,7 +184,7 @@ async function drawRosterSheet({ start, days, employees, shifts, leave, hol, mar
 
   // Footer
   const fy = ty + tableH + 40;
-  text(`Normal shift: ${NORMAL_SHIFT_HOURS} hours including break. Time beyond that is overtime (OT).`, PAD, fy, font(400, 14), C.muted);
+  text(`Normal shift: ${NORMAL_SHIFT_HOURS} hours including break. Time beyond that is overtime (OT). OFFICE counts as ${NORMAL_SHIFT_HOURS} hours.`, PAD, fy, font(400, 14), C.muted);
   text(`Printed ${fmtDate(today())}`, W - PAD, fy, font(400, 14), C.muted, "right");
   return cv;
 }
@@ -244,8 +247,8 @@ registerView("roster", {
         ${leave.map((l) => `<span class="leave-chip">${esc(l.type)}${l.status === "pending" ? " (asked)" : ""}</span>`).join("")}
         ${shifts.map((s) => `<span class="shift-chip" data-shift="${s.id}">${s.start_time}–${s.end_time}<br><small>${fmtNum(shiftLength(s))}h${shiftOt(s) > 0 ? ` · <span class="ot">${fmtNum(shiftOt(s))}h OT</span>` : ""}</small>${s.role ? `<br><small>${esc(s.role)}</small>` : ""}</span>`).join("")}</td>`;
     };
-    const hoursCell = (shifts) => {
-      const total = shifts.reduce((a, s) => a + shiftLength(s), 0);
+    const hoursCell = (shifts, empMarks) => {
+      const total = shifts.reduce((a, s) => a + shiftLength(s), 0) + markHours(empMarks);
       const ot = shifts.reduce((a, s) => a + shiftOt(s), 0);
       return `<td class="num hours"><strong>${fmtNum(total)}h</strong>${ot > 0 ? `<div class="ot">${fmtNum(ot)}h OT</div>` : `<div class="sub">no OT</div>`}</td>`;
     };
@@ -256,13 +259,13 @@ registerView("roster", {
         ${edit ? `<button class="btn" id="copy-week">Copy last week into this week</button>` : ""}
         <button class="btn ghost" id="roster-print">Print</button>
         <button class="btn ghost" id="roster-save">Save as picture</button></div>
-      <p class="muted">Week of ${fmtDate(start)}. A normal shift is ${NORMAL_SHIFT_HOURS} hours including break; time beyond that shows as OT.${edit ? " Click a box to add a shift or mark OFF-DAY, AL, MC or UPL; click a shift to change it." : ""}</p>
+      <p class="muted">Week of ${fmtDate(start)}. A normal shift is ${NORMAL_SHIFT_HOURS} hours including break; time beyond that shows as OT.${edit ? " Click a box to add a shift or mark OFFICE, OFF-DAY, AL, MC or UPL (OFFICE counts as ${NORMAL_SHIFT_HOURS}h); click a shift to change it." : ""}</p>
       <div class="table-wrap"><table class="roster"><thead><tr><th>Staff</th>
         ${days.map((d) => `<th class="${hol[d.date] ? "ph" : ""}">${d.dow} ${fmtDate(d.date).replace(/,? \d{4}$/, "")}${hol[d.date] ? `<br><small>${esc(hol[d.date])}</small>` : ""}</th>`).join("")}
         <th class="num">Hours</th></tr></thead>
       <tbody>${data.employees.length ? data.employees.map((e) => `<tr><td class="emp"><strong>${esc(e.preferred_name || e.full_name)}</strong><div class="sub">${esc(e.job_title || e.department || "")}</div></td>
         ${days.map((d) => cell(e, d.date)).join("")}
-        ${hoursCell(data.shifts.filter((s) => s.employee_id === e.id))}</tr>`).join("")
+        ${hoursCell(data.shifts.filter((s) => s.employee_id === e.id), marks.filter((m) => m.employee_id === e.id))}</tr>`).join("")
         : `<tr><td colspan="9" class="empty">Add staff on the Staff page first.</td></tr>`}</tbody></table></div>`;
     const sheet = () => drawRosterSheet({ start, days, employees: data.employees, shifts: data.shifts, leave: data.leave, hol, marks });
     $("#roster-print").addEventListener("click", async () => printRosterSheet(await sheet(), `Roster ${start}`));
