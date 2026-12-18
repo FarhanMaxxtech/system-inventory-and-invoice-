@@ -501,3 +501,11 @@ a { color: var(--text); }
 }
 .btn.primary.busy::after { border-color: var(--accent-text) var(--accent-text) var(--accent-text) transparent; }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+/* Cash flow */
+.cash-actions { flex-wrap: wrap; }
+.denoms { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.denom { font-size: .8rem; }
+.denom input { width: 100%; }
+.checks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0; }
+td.num { white-space: nowrap; }

@@ -946,3 +946,84 @@ test("stock count: one-click submit and approve carry the numbers", async () => 
   assert.equal(mv.value, Math.round(2 * item.avg_cost * 100) / 100);
   assert.equal((await call("POST", `/counts/${c.id}/approve`, { token: adminToken })).status, 400, "already closed");
 });
+
+test("cash flow: accounts, money in/out, bank-in with proof, counts and checks", async () => {
+  const t = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const nope = await call("GET", "/cash/meta", { token: staffToken });
+  assert.equal(nope.status, 403, "staff can't see cash");
+
+  const drawer = await call("POST", "/cash/accounts", { token: adminToken, body: { name: "Cash drawer", kind: "cash", opening_balance: 200, opening_date: t, invoice_methods: ["cash"] } });
+  assert.equal(drawer.status, 201);
+  assert.equal(drawer.data.balance, 200);
+  const bank = (await call("POST", "/cash/accounts", { token: adminToken, body: { name: "Maybank", kind: "bank", opening_balance: 5000, opening_date: t } })).data;
+  assert.equal((await call("POST", "/cash/accounts", { token: adminToken, body: { name: "cash DRAWER" } })).status, 400, "duplicate name");
+
+  // Before the start date and in the future are refused.
+  assert.equal((await call("POST", "/cash/entries", { token: adminToken, body: { account_id: drawer.data.id, entry_date: "2020-01-01", direction: "in", amount: 1, category: "Cash sales" } })).status, 400);
+  assert.equal((await call("POST", "/cash/entries", { token: adminToken, body: { account_id: drawer.data.id, entry_date: "2099-01-01", direction: "in", amount: 1, category: "Cash sales" } })).status, 400);
+
+  const sale = await call("POST", "/cash/entries", { token: adminToken, body: { account_id: drawer.data.id, entry_date: t, direction: "in", amount: 1350.5, category: "Cash sales" } });
+  assert.equal(sale.status, 201);
+  await call("POST", "/cash/entries", { token: adminToken, body: { account_id: drawer.data.id, entry_date: t, direction: "out", amount: 50.5, category: "Petty cash expense", description: "Ice" } });
+  // Cash invoice payments dated today land in the drawer automatically.
+  const { rows: pay } = await pool.query("SELECT COALESCE(sum(CASE WHEN v.kind = 'credit_note' THEN -p.amount ELSE p.amount END), 0)::float AS s FROM payments p JOIN invoices v ON v.id = p.invoice_id WHERE p.method = 'cash' AND p.paid_on >= $1", [t]);
+  let meta = (await call("GET", "/cash/meta", { token: adminToken })).data;
+  const drawerBal = Math.round((200 + 1350.5 - 50.5 - pay[0].s) * 100) / 100;
+  assert.equal(meta.accounts.find((a) => a.id === drawer.data.id).balance, drawerBal);
+
+  // Can't bank in more than the drawer holds.
+  assert.equal((await call("POST", "/cash/transfers", { token: adminToken, body: { from_account_id: drawer.data.id, to_account_id: bank.id, entry_date: t, amount: drawerBal + 1 } })).status, 400);
+  const bi = await call("POST", "/cash/transfers", { token: adminToken, body: { from_account_id: drawer.data.id, to_account_id: bank.id, entry_date: t, amount: 1000, reference: "SLIP-1" } });
+  assert.equal(bi.status, 201);
+  assert.equal(bi.data.category, "Bank in");
+  let ov = (await call("GET", `/cash/overview?from=${t}&to=${t}`, { token: adminToken })).data;
+  assert.equal(ov.bankins_no_proof, 1);
+  assert.equal(ov.in_bank, 6000);
+  assert.ok(!ov.by_category.some((c) => c.category === "Bank in"), "own transfers left out of money in/out");
+
+  // Attach the slip: both halves get it.
+  const up = await fetch(base + "/cash-files", { method: "POST", headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/pdf", "X-Filename": "slip.pdf" }, body: Buffer.from("%PDF-1.4 slip") });
+  assert.equal(up.status, 201);
+  const doc = await up.json();
+  assert.equal((await call("PUT", "/cash/proof", { token: adminToken, body: { source: "entry", id: bi.data.id, document_id: doc.id } })).status, 200);
+  ov = (await call("GET", "/cash/overview", { token: adminToken })).data;
+  assert.equal(ov.bankins_no_proof, 0);
+  const file = await fetch(base + `/cash-files/${doc.id}`, { headers: { Authorization: `Bearer ${adminToken}` } });
+  assert.equal(await file.text(), "%PDF-1.4 slip");
+
+  // Ledger with running balance for the bank.
+  const led = (await call("GET", `/cash/ledger?account_id=${bank.id}&from=${t}&to=${t}`, { token: adminToken })).data;
+  assert.equal(led.opening, 5000);
+  assert.equal(led.closing, 6000);
+  const line = led.rows.find((r) => r.transfer_id);
+  assert.equal(line.other_account, "Cash drawer");
+  assert.equal(line.document_id, doc.id);
+
+  // Tick against the statement; a ticked line can't be deleted until unticked.
+  assert.equal((await call("POST", "/cash/verify", { token: adminToken, body: { source: "entry", id: line.id } })).status, 200);
+  assert.equal((await call("DELETE", `/cash/entries/${bi.data.id}`, { token: adminToken })).status, 400);
+  await call("POST", "/cash/verify", { token: adminToken, body: { source: "entry", id: line.id, verified: false } });
+
+  // Cash count short by RM 10, booked as an adjustment.
+  const expected = Math.round((drawerBal - 1000) * 100) / 100;
+  const chk = await call("POST", "/cash/checks", { token: adminToken, body: { account_id: drawer.data.id, check_date: t, counted: expected - 10, adjust: true, note: "Closing count" } });
+  assert.equal(chk.status, 201);
+  assert.equal(chk.data.expected, expected);
+  assert.equal(chk.data.difference, -10);
+  meta = (await call("GET", "/cash/meta", { token: adminToken })).data;
+  assert.equal(meta.accounts.find((a) => a.id === drawer.data.id).balance, expected - 10);
+  const again = await call("POST", "/cash/checks", { token: adminToken, body: { account_id: drawer.data.id, check_date: t, counted: expected - 10 } });
+  assert.equal(again.data.difference, 0, "balanced after the adjustment");
+
+  // Deleting the bank-in removes both halves; the audit log has it.
+  assert.equal((await call("DELETE", `/cash/entries/${bi.data.id}`, { token: adminToken })).status, 204);
+  meta = (await call("GET", "/cash/meta", { token: adminToken })).data;
+  assert.equal(meta.accounts.find((a) => a.id === bank.id).balance, 5000);
+  const { rows: au } = await pool.query("SELECT count(*)::int AS n FROM audit_log WHERE action LIKE 'cash.%'");
+  assert.ok(au[0].n >= 8);
+
+  // Dashboard shows the cash tiles.
+  const dash = (await call("GET", "/dashboard", { token: adminToken })).data;
+  assert.equal(dash.cash_accounts, 2);
+  assert.equal(typeof dash.cash_on_hand, "number");
+});
