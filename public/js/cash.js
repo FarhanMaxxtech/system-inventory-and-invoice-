@@ -308,6 +308,7 @@ function lineDialog(r) {
     ["Account", r.account_name + (r.other_account ? ` (${r.direction === "out" ? "to" : "from"} ${r.other_account})` : "")],
     ["Amount", `${r.direction === "in" ? "+" : "−"} ${fmtMoney(r.amount)}`],
     ["Note", r.description],
+    ["Carried to next bank-in", r.transfer_id && r.direction === "out" && r.carried != null ? fmtMoney(r.carried) : ""],
     ["Reference", r.reference],
     ["Entered by", r.created_by],
     ["Seen on bank statement", r.verified_at ? `ticked by ${r.verified_by}, ${fmtDateTime(r.verified_at)}` : ""],
@@ -358,7 +359,8 @@ function linesTable(rows, { showAccount, showBalance }) {
     <tbody>${rows
       .map((r, i) => {
         const needsSlip = !r.document_id && !r.check_id && !r.invoice_id && (r.transfer_id || r.direction === "out");
-        const sub = [showAccount ? r.account_name : "", r.description].filter(Boolean).join(" · ");
+        const carried = r.transfer_id && r.direction === "out" && r.carried > 0 ? `RM ${Number(r.carried).toFixed(2)} carried to next bank-in` : "";
+        const sub = [showAccount ? r.account_name : "", r.description, carried].filter(Boolean).join(" · ");
         return `<tr class="clickable" data-line="${i}">
           <td class="nowrap">${shortDate(r.date)}</td>
           <td><strong>${esc(r.category)}</strong><div class="muted small"><span class="m-date">${shortDate(r.date)}${sub ? " · " : ""}</span>${esc(sub)}</div></td>

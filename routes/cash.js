@@ -44,12 +44,12 @@ router.get("/cash-files/:id", requirePerm("cash.view"), async (req, res) => {
 // Every line that moves money in an account: entries keyed in here, plus invoice payments.
 const LINES = `
   SELECT 'entry' AS source, e.id, e.account_id, e.entry_date AS date, e.direction, e.amount, e.category,
-         e.description, e.reference, e.document_id, e.transfer_id, e.check_id, NULL::int AS invoice_id,
+         e.description, e.reference, e.document_id, e.transfer_id, e.check_id, e.carried, NULL::int AS invoice_id,
          e.verified_by, e.verified_at, e.created_by, e.created_at
   FROM cash_entries e
   UNION ALL
   SELECT 'payment', p.id, a.id, p.paid_on, CASE WHEN v.kind = 'credit_note' THEN 'in' ELSE 'out' END, p.amount, 'Supplier payment',
-         COALESCE(v.supplier_name, s.name, 'Supplier') || COALESCE(' · ' || v.invoice_no, ''), p.reference, p.document_id, NULL, NULL, p.invoice_id,
+         COALESCE(v.supplier_name, s.name, 'Supplier') || COALESCE(' · ' || v.invoice_no, ''), p.reference, p.document_id, NULL, NULL, NULL, p.invoice_id,
          p.verified_by, p.verified_at, p.created_by, p.created_at
   FROM payments p
   JOIN invoices v ON v.id = p.invoice_id
@@ -229,9 +229,9 @@ router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
     row.eachCell((c) => {
       c.font = { bold: true, color: { argb: "FFFFFFFF" } };
       c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: green } };
-      c.alignment = { vertical: "middle", horizontal: c.col >= firstNum && c.col < firstNum + 3 + (firstNum === 3 ? 1 : 0) ? "right" : "left" };
+      c.alignment = { vertical: "middle", horizontal: c.col >= firstNum && c.col < firstNum + 4 ? "right" : "left", wrapText: true };
     });
-    row.height = 20;
+    row.height = 32;
   };
   const boldRow = (row, fill = "FFF4F4F5") =>
     row.eachCell({ includeEmpty: true }, (c) => {
@@ -263,9 +263,9 @@ router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
     while (used.has(name.toLowerCase())) name += "_";
     used.add(name.toLowerCase());
     const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
-    ws.columns = [{ width: 14 }, { width: 24 }, { width: 44 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 8 }, { width: 14 }];
-    titleRows(ws, `${a.name} (${a.kind === "cash" ? "cash" : "bank"})`, 9);
-    ws.getRow(4).values = ["Date", "Type", "Note", "Reference", "Money in (RM)", "Money out (RM)", "Balance (RM)", "Slip", "Entered by"];
+    ws.columns = [{ width: 14 }, { width: 24 }, { width: 44 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 8 }, { width: 14 }];
+    titleRows(ws, `${a.name} (${a.kind === "cash" ? "cash" : "bank"})`, 10);
+    ws.getRow(4).values = ["Date", "Type", "Note", "Reference", "Money in (RM)", "Money out (RM)", "Balance (RM)", "Carried to next bank-in (RM)", "Slip", "Entered by"];
     header(ws.getRow(4), 5);
     const open = ws.addRow([asDate(from), "Start balance", "", "", null, null, l.opening]);
     open.getCell(1).numFmt = "d mmm yyyy";
@@ -275,16 +275,18 @@ router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
     for (const r of l.rows) {
       const note = [r.description, r.other_account ? `${r.direction === "out" ? "to" : "from"} ${r.other_account}` : ""].filter(Boolean).join(" · ");
       const row = ws.addRow([asDate(r.date), r.category, note, r.reference || "", r.direction === "in" ? r.amount : null, r.direction === "out" ? r.amount : null, r.balance,
-        r.document_id ? "Yes" : r.check_id || r.invoice_id ? "" : "No", r.created_by || ""]);
+        r.transfer_id && r.direction === "out" && r.carried != null ? r.carried : null,
+        r.document_id ? "Yes" : r.check_id || r.invoice_id || (r.direction === "in" && !r.transfer_id) ? "" : "No", r.created_by || ""]);
       row.getCell(1).numFmt = "d mmm yyyy";
-      [5, 6, 7].forEach((c) => (row.getCell(c).numFmt = MONEY));
+      [5, 6, 7, 8].forEach((c) => (row.getCell(c).numFmt = MONEY));
       row.getCell(3).alignment = { wrapText: true, vertical: "top" };
       row.eachCell({ includeEmpty: true }, (c) => {
         c.border = { bottom: thin };
-        if (c.col !== 3) c.alignment = { vertical: "top", horizontal: c.col >= 5 && c.col <= 7 ? "right" : c.col === 8 ? "center" : "left" };
+        if (c.col !== 3) c.alignment = { vertical: "top", horizontal: c.col >= 5 && c.col <= 8 ? "right" : c.col === 9 ? "center" : "left" };
       });
       if (r.direction === "in") row.getCell(5).font = { name: "Calibri", size: 11, color: { argb: "FF15803D" } };
-      if (row.getCell(8).value === "No") row.getCell(8).font = { color: { argb: "FFB91C1C" }, bold: true };
+      if (row.getCell(8).value) row.getCell(8).font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFB45309" } };
+      if (row.getCell(9).value === "No") row.getCell(9).font = { color: { argb: "FFB91C1C" }, bold: true };
     }
     const t = ws.addRow(["", "Total / end balance", "", "", l.money_in, l.money_out, l.closing]);
     [5, 6, 7].forEach((c) => (t.getCell(c).numFmt = MONEY));
@@ -414,21 +416,22 @@ router.post("/cash/transfers", requirePerm("cash.record"), async (req, res) => {
     const category = fromAcc.kind === "cash" && toAcc.kind === "bank" ? "Bank in" : fromAcc.kind === "bank" && toAcc.kind === "cash" ? "Cash withdrawal" : "Transfer";
     // Note what stays behind in the drawer: the float, plus anything carried to the next bank-in.
     let description = textOrNull(b.description);
+    let carried = null;
     if (fromAcc.kind === "cash") {
       const carry = round2(available - amount - Number(fromAcc.float_amount || 0));
+      carried = Math.max(0, carry);
       const parts = [];
       if (Number(fromAcc.float_amount) > 0) parts.push(`float RM ${Number(fromAcc.float_amount).toFixed(2)} kept`);
-      if (carry > 0.005) parts.push(`RM ${carry.toFixed(2)} carried to next bank-in`);
-      else if (carry < -0.005) parts.push(`float short by RM ${(-carry).toFixed(2)}`);
+      if (carry < -0.005) parts.push(`float short by RM ${(-carry).toFixed(2)}`);
       if (parts.length) description = [description, parts.join(", ")].filter(Boolean).join(" · ");
     }
     const reference = textOrNull(b.reference);
     const docId = Number(b.document_id) || null;
     const ins = (accId, dir) =>
       db.query(
-        `INSERT INTO cash_entries (account_id, entry_date, direction, amount, category, description, reference, document_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-        [accId, date, dir, amount, category, description, reference, docId, req.user.username]
+        `INSERT INTO cash_entries (account_id, entry_date, direction, amount, category, description, reference, document_id, created_by, carried)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        [accId, date, dir, amount, category, description, reference, docId, req.user.username, carried]
       );
     const out = (await ins(fromAcc.id, "out")).rows[0].id;
     const inn = (await ins(toAcc.id, "in")).rows[0].id;
