@@ -101,6 +101,7 @@ const EDITABLE = {
   cash_in_categories: (v) => (Array.isArray(v) ? v.map(text).filter(Boolean) : undefined),
   cash_out_categories: (v) => (Array.isArray(v) ? v.map(text).filter(Boolean) : undefined),
   cash_hold_limit: (v) => Math.max(0, Number(v) || 0),
+  cash_bankin_step: (v) => Math.max(0.01, Number(v) || 1),
   departments: (v) => (Array.isArray(v) ? v.map(text).filter(Boolean) : undefined),
   company_address: (v) => text(v),
   employer_epf_no: (v) => text(v),

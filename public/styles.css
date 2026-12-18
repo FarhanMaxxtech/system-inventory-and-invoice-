@@ -557,6 +557,11 @@ td.num { white-space: nowrap; }
   .money-big { font-size: 1.35rem; }
 }
 .m-date { display: none; }
+.bankin-sum dl { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0 0 8px; padding: 10px 14px; background: #f6f6f7; border-radius: var(--radius); font-size: .92rem; }
+.bankin-sum dt, .bankin-sum dd { margin: 0; }
+.bankin-sum dd { text-align: right; font-variant-numeric: tabular-nums; }
+.bankin-sum .total { font-weight: 700; border-top: 1px solid var(--border); padding-top: 4px; }
+.bankin-sum .bad { color: var(--bad); font-weight: 700; border-top: 1px solid var(--border); padding-top: 4px; }
 
 /* Roster sheet: Print shows only the clean week picture, landscape */
 #print-sheet { display: none; }

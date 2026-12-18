@@ -87,21 +87,32 @@ async function moneyDialog(direction, entry = null) {
   });
 }
 
+// Suggested bank-in: drawer cash minus the float, rounded down to the bank-in step (e.g. RM 5).
+const floatOf = (a) => Number(a.float_amount || 0);
+function suggestedBankIn(a, step) {
+  const spare = a.balance - floatOf(a);
+  return spare > 0 ? Math.floor((spare + 0.0001) / step) * step : 0;
+}
+
 async function bankInDialog() {
   const m = await cashMeta();
   const cash = activeAccounts(m, "cash");
   const bank = activeAccounts(m, "bank");
+  const step = m.bankin_step || 5;
   if (!cash.length || !bank.length) return toast("You need a cash account and a bank account first (Accounts)", true);
+  const first = suggestedBankIn(cash[0], step);
   const form = openDialog({
     title: "Bank in",
     body: `${accountPicker(cash, cash[0].id, "Cash taken from", "from_account_id")}
       ${accountPicker(bank, bank[0].id, "Paid into", "to_account_id")}
-      <label>Amount banked (RM) <input type="number" name="amount" min="0.01" step="0.01" inputmode="decimal" value="${cash[0].balance > 0 ? cash[0].balance.toFixed(2) : ""}" required class="big-input" /></label>
-      <p class="hint" id="bi-hint"></p>
+      <label>Amount banked (RM) <input type="number" name="amount" min="${step}" step="${step}" inputmode="decimal" value="${first > 0 ? first.toFixed(2) : ""}" required class="big-input" /></label>
+      <div class="bankin-sum" id="bi-sum"></div>
       ${photoInput("Photo of the bank-in slip")}
       <label>Date <input type="date" name="entry_date" value="${today()}" max="${today()}" required /></label>`,
     submitLabel: "Save",
     onSubmit: async (f) => {
+      const amount = Number(f.amount.value);
+      if (Math.abs(amount / step - Math.round(amount / step)) > 0.0001) throw new Error(`Bank in round amounts of RM ${step} (e.g. ${fmtMoney(Math.floor(amount / step) * step, 0)}).`);
       const file = f.proof.files[0];
       if (!file && !f.dataset.warned) {
         f.dataset.warned = "1";
@@ -114,13 +125,28 @@ async function bankInDialog() {
       route();
     },
   });
-  const hint = () => {
-    const id = new FormData(form).get("from_account_id");
-    const from = cash.find((a) => String(a.id) === id);
-    $("#bi-hint", form).textContent = from ? `${from.name} has ${fmtMoney(from.balance)} now.` : "";
+  const from = () => cash.find((a) => String(a.id) === new FormData(form).get("from_account_id")) || cash[0];
+  const summary = () => {
+    const a = from();
+    const amount = Number(form.amount.value) || 0;
+    const carry = Math.round((a.balance - floatOf(a) - amount) * 100) / 100;
+    const rows = [
+      [`In ${a.name} now`, fmtMoney(a.balance)],
+      ...(floatOf(a) ? [["Float, stays in the drawer", `− ${fmtMoney(floatOf(a))}`]] : []),
+      ["Bank in now", `− ${fmtMoney(amount)}`],
+      [carry >= 0 ? "Carried to next bank-in" : "Float will be short by", fmtMoney(Math.abs(carry))],
+    ];
+    $("#bi-sum", form).innerHTML = `<dl>${rows.map(([k, v], i) => `<dt class="${i === rows.length - 1 ? (carry < 0 ? "bad" : "total") : ""}">${esc(k)}</dt><dd class="${i === rows.length - 1 ? (carry < 0 ? "bad" : "total") : ""}">${v}</dd>`).join("")}</dl>`;
   };
-  form.addEventListener("change", hint);
-  hint();
+  form.addEventListener("change", (e) => {
+    if (e.target.name === "from_account_id") {
+      const s = suggestedBankIn(from(), step);
+      form.amount.value = s > 0 ? s.toFixed(2) : "";
+    }
+    summary();
+  });
+  form.amount.addEventListener("input", summary);
+  summary();
 }
 
 const NOTES = [100, 50, 20, 10, 5, 1];
@@ -197,6 +223,7 @@ function accountDialog(a = null) {
       <label>Type <select name="kind">${options([["cash", "Cash"], ["bank", "Bank account"]], v.kind)}</select></label>
       <label>Balance on the start date (RM) <input type="number" name="opening_balance" step="0.01" value="${esc(v.opening_balance)}" required /></label>
       <label>Start date <input type="date" name="opening_date" value="${esc(v.opening_date)}" required /></label>
+      <label id="float-field">Float that always stays in the drawer (RM) <input type="number" name="float_amount" min="0" step="0.01" value="${esc(v.float_amount ?? 0)}" /></label>
       <details><summary class="muted">More</summary>
         <label>Bank <input name="bank_name" value="${esc(v.bank_name || "")}" /></label>
         <label>Account no <input name="account_no" value="${esc(v.account_no || "")}" /></label>
@@ -210,7 +237,7 @@ function accountDialog(a = null) {
       await api(a ? `/cash/accounts/${a.id}` : "/cash/accounts", {
         method: a ? "PUT" : "POST",
         body: {
-          name: fd.name, kind: fd.kind, bank_name: fd.bank_name, account_no: fd.account_no, opening_date: fd.opening_date, opening_balance: fd.opening_balance,
+          name: fd.name, kind: fd.kind, float_amount: fd.kind === "cash" ? fd.float_amount || 0 : 0, bank_name: fd.bank_name, account_no: fd.account_no, opening_date: fd.opening_date, opening_balance: fd.opening_balance,
           invoice_methods: Object.keys(METHOD_NAMES).filter((k) => form[`m_${k}`].checked),
           ...(a ? { active: form.active.checked } : {}),
         },
@@ -249,6 +276,7 @@ function setupCard(main) {
       <h3>Let's start</h3>
       <p class="muted">Tell the app how much money you have today. From now on it keeps the balance for you.</p>
       <label>Cash in the drawer now (RM) <input type="number" name="cash" step="0.01" inputmode="decimal" required class="big-input" /></label>
+      <label>Float to keep in the drawer (RM) <input type="number" name="float" step="0.01" min="0" value="200" /></label>
       <label>Bank balance now (RM) <input type="number" name="bank" step="0.01" inputmode="decimal" required class="big-input" /></label>
       <label>Bank name (optional) <input name="bank_name" placeholder="e.g. Maybank" /></label>
       <p class="error" hidden></p>
@@ -258,7 +286,7 @@ function setupCard(main) {
     e.preventDefault();
     const f = e.target;
     try {
-      await api("/cash/accounts", { method: "POST", body: { name: "Cash drawer", kind: "cash", opening_balance: f.cash.value, opening_date: today(), invoice_methods: ["cash"] } });
+      await api("/cash/accounts", { method: "POST", body: { name: "Cash drawer", kind: "cash", float_amount: f.float.value || 0, opening_balance: f.cash.value, opening_date: today(), invoice_methods: ["cash"] } });
       await api("/cash/accounts", {
         method: "POST",
         body: { name: f.bank_name.value.trim() || "Bank", bank_name: f.bank_name.value, kind: "bank", opening_balance: f.bank.value, opening_date: today(), invoice_methods: ["bank_transfer", "card", "cheque", "ewallet", "other"] },
@@ -384,6 +412,7 @@ registerView("cash", {
       return `<div class="card money-card ${a.balance < 0 ? "neg" : ""}">
         <span class="muted">${a.kind === "cash" ? "💵" : "🏦"} ${esc(a.name)}</span>
         <span class="money-big">${fmtMoney(a.balance)}</span>
+        ${a.kind === "cash" && floatOf(a) ? `<span class="hint">Float ${fmtMoney(floatOf(a))} · ready to bank ${fmtMoney(suggestedBankIn(a, d.bankin_step || 5))}</span>` : ""}
         <span class="hint">${esc(checkText)}</span>
         ${can("cash.record") ? `<button class="btn small" data-cash="count" data-account="${a.id}">${a.kind === "cash" ? "Count cash" : "Check balance"}</button>` : ""}</div>`;
     };

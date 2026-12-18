@@ -92,6 +92,7 @@ router.get("/cash/meta", requirePerm("cash.view"), async (req, res) => {
     in_categories: s.cash_in_categories || [],
     out_categories: s.cash_out_categories || [],
     hold_limit: Number(s.cash_hold_limit ?? 2000),
+    bankin_step: Number(s.cash_bankin_step ?? 5),
     invoice_methods: INVOICE_METHODS,
   });
 });
@@ -145,6 +146,7 @@ router.get("/cash/overview", requirePerm("cash.view"), async (req, res) => {
     net: round2(totalIn - totalOut),
     by_category: byCat.rows,
     hold_limit: holdLimit,
+    bankin_step: Number(s.cash_bankin_step ?? 5),
     over_limit: holdLimit > 0 && cashOnHand > holdLimit,
     last_bank_in: lastBankIn.rows[0].last,
     ...flags.rows[0],
@@ -301,7 +303,16 @@ router.post("/cash/transfers", requirePerm("cash.record"), async (req, res) => {
       throw new HttpError(400, `${fromAcc.name} only has RM ${available.toFixed(2)} on ${date}. Record the day's cash sales first.`);
     }
     const category = fromAcc.kind === "cash" && toAcc.kind === "bank" ? "Bank in" : fromAcc.kind === "bank" && toAcc.kind === "cash" ? "Cash withdrawal" : "Transfer";
-    const description = textOrNull(b.description);
+    // Note what stays behind in the drawer: the float, plus anything carried to the next bank-in.
+    let description = textOrNull(b.description);
+    if (fromAcc.kind === "cash") {
+      const carry = round2(available - amount - Number(fromAcc.float_amount || 0));
+      const parts = [];
+      if (Number(fromAcc.float_amount) > 0) parts.push(`float RM ${Number(fromAcc.float_amount).toFixed(2)} kept`);
+      if (carry > 0.005) parts.push(`RM ${carry.toFixed(2)} carried to next bank-in`);
+      else if (carry < -0.005) parts.push(`float short by RM ${(-carry).toFixed(2)}`);
+      if (parts.length) description = [description, parts.join(", ")].filter(Boolean).join(" · ");
+    }
     const reference = textOrNull(b.reference);
     const docId = Number(b.document_id) || null;
     const ins = (accId, dir) =>
@@ -405,6 +416,7 @@ function accountInput(b) {
     account_no: b.account_no === undefined ? undefined : textOrNull(b.account_no),
     opening_balance: parseNumber(b.opening_balance, "opening balance", { allowNegative: true }),
     opening_date: parseDate(b.opening_date, "start date") || undefined,
+    float_amount: parseNumber(b.float_amount, "float"),
     invoice_methods: b.invoice_methods === undefined ? undefined : [].concat(b.invoice_methods).filter((m) => INVOICE_METHODS.includes(m)),
     active: b.active === undefined ? undefined : !!b.active,
   };
