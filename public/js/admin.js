@@ -196,6 +196,7 @@ registerView("settings", {
           ${tierEditor(s.loyalty_tiers || [])}`)}
         ${section("cash", "Cash flow", "When to warn about cash, and the choices for money in and money out.", `
           ${setField("Most cash to keep on hand", numIn("cash_hold_limit", s.cash_hold_limit ?? 2000, { prefix: "RM" }), "Cash above this (in all cash accounts together) is flagged so it gets banked in. 0 turns the warning off.")}
+          ${setField("Bank in round amounts of", numIn("cash_bankin_step", s.cash_bankin_step ?? 5, { prefix: "RM", step: 1, min: 1 }), "Bank-ins are suggested in steps of this amount (e.g. 300, 305, 310). Whatever is left over stays in the drawer for the next bank-in. The float is set on each cash account.")}
           <div class="grid2">
             <div><h3>Money in from</h3>${listEditor("cash_in_categories", s.cash_in_categories || [], "e.g. Cash sales")}</div>
             <div><h3>Money out for</h3>${listEditor("cash_out_categories", s.cash_out_categories || [], "e.g. Gas")}</div>
@@ -255,6 +256,7 @@ registerView("settings", {
             expense_categories: listValues("expense_categories"),
             departments: listValues("departments"),
             cash_hold_limit: f.cash_hold_limit.value,
+            cash_bankin_step: f.cash_bankin_step.value,
             cash_in_categories: listValues("cash_in_categories"),
             cash_out_categories: listValues("cash_out_categories"),
             eotm_weights: Object.fromEntries(["attendance", "service", "teamwork", "quality", "productivity", "initiative", "manager"].map((k) => [k, f[`w_${k}`].value])),

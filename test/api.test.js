@@ -976,6 +976,7 @@ test("cash flow: accounts, money in/out, bank-in with proof, counts and checks",
 
   // Can't bank in more than the drawer holds.
   assert.equal((await call("POST", "/cash/transfers", { token: adminToken, body: { from_account_id: drawer.data.id, to_account_id: bank.id, entry_date: t, amount: drawerBal + 1 } })).status, 400);
+  await call("PUT", `/cash/accounts/${drawer.data.id}`, { token: adminToken, body: { float_amount: 200 } });
   const bi = await call("POST", "/cash/transfers", { token: adminToken, body: { from_account_id: drawer.data.id, to_account_id: bank.id, entry_date: t, amount: 1000, reference: "SLIP-1" } });
   assert.equal(bi.status, 201);
   assert.equal(bi.data.category, "Bank in");
@@ -1001,6 +1002,9 @@ test("cash flow: accounts, money in/out, bank-in with proof, counts and checks",
   const line = led.rows.find((r) => r.transfer_id);
   assert.equal(line.other_account, "Cash drawer");
   assert.equal(line.document_id, doc.id);
+  const carry = Math.round((drawerBal - 1000 - 200) * 100) / 100;
+  assert.match(line.description, new RegExp(`float RM 200.00 kept, RM ${carry.toFixed(2)} carried to next bank-in`));
+  assert.equal((await call("GET", "/cash/meta", { token: adminToken })).data.bankin_step, 5);
 
   // Tick against the statement; a ticked line can't be deleted until unticked.
   assert.equal((await call("POST", "/cash/verify", { token: adminToken, body: { source: "entry", id: line.id } })).status, 200);
