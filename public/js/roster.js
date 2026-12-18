@@ -32,7 +32,7 @@ const DAY_MARKS = {
   UPL: { label: "UPL", cls: "mark-red", fg: "#b91c1c", bg: "#fee2e2" },
 };
 
-// ---------- roster sheet: one clean picture of the week, used for Print and Save as picture ----------
+// ---------- roster sheet: one clean picture of the week, used for Print and Save as PDF ----------
 
 const loadImg = (src) =>
   new Promise((ok) => {
@@ -43,8 +43,9 @@ const loadImg = (src) =>
   });
 
 // Draws the whole week on a canvas: logo, company name, week, every day, totals and OT.
-async function drawRosterSheet({ start, days, employees, shifts, leave, hol, marks = [] }) {
-  const W = 1600, PAD = 48, SCALE = 2;
+// scale = pixels per layout unit: 4 gives a 6400px-wide sheet, sharp on A4 at print resolution.
+async function drawRosterSheet({ start, days, employees, shifts, leave, hol, marks = [] }, SCALE = 4) {
+  const W = 1600, PAD = 48;
   const staffW = 230, hoursW = 140, dayW = (W - PAD * 2 - staffW - hoursW) / 7;
   const font = (w, px) => `${w} ${px}px Inter, "Segoe UI", system-ui, -apple-system, Arial, sans-serif`;
   const C = { text: "#18181b", muted: "#6b7280", line: "#e5e7eb", head: "#f4f4f5", brand: "#29683a", chip: "#ecfdf3", ot: "#a16207", leave: "#fef9e7", ph: "#fef9e7" };
@@ -184,7 +185,7 @@ async function drawRosterSheet({ start, days, employees, shifts, leave, hol, mar
 
   // Footer
   const fy = ty + tableH + 40;
-  text(`Normal shift: ${NORMAL_SHIFT_HOURS} hours including break. Time beyond that is overtime (OT). OFFICE counts as ${NORMAL_SHIFT_HOURS} hours.`, PAD, fy, font(400, 14), C.muted);
+  text(`Normal shift: ${NORMAL_SHIFT_HOURS} hours including break. Time beyond that is overtime (OT).`, PAD, fy, font(400, 14), C.muted);
   text(`Printed ${fmtDate(today())}`, W - PAD, fy, font(400, 14), C.muted, "right");
   return cv;
 }
@@ -211,16 +212,16 @@ async function printRosterSheet(cv, title) {
   window.print();
 }
 
-function saveRosterSheet(cv, filename) {
-  cv.toBlob((blob) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-  }, "image/png");
+// One landscape A4 page with the sheet fitted inside 8 mm margins.
+async function saveRosterPdf(cv, filename) {
+  if (!window.jspdf) await loadScript("/vendor/jspdf/jspdf.umd.min.js");
+  const doc = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+  const pw = doc.internal.pageSize.getWidth(), ph = doc.internal.pageSize.getHeight(), m = 8;
+  const k = Math.min((pw - m * 2) / cv.width, (ph - m * 2) / cv.height);
+  const w = cv.width * k, h = cv.height * k;
+  doc.addImage(cv, "PNG", (pw - w) / 2, m, w, h, undefined, "FAST");
+  doc.setProperties({ title: filename.replace(/\.pdf$/, "") });
+  doc.save(filename);
 }
 
 registerView("roster", {
@@ -258,8 +259,8 @@ registerView("roster", {
         <a class="btn ghost" href="#/roster/${addDays(start, 7)}">Next week →</a>
         ${edit ? `<button class="btn" id="copy-week">Copy last week into this week</button>` : ""}
         <button class="btn ghost" id="roster-print">Print</button>
-        <button class="btn ghost" id="roster-save">Save as picture</button></div>
-      <p class="muted">Week of ${fmtDate(start)}. A normal shift is ${NORMAL_SHIFT_HOURS} hours including break; time beyond that shows as OT.${edit ? " Click a box to add a shift or mark OFFICE, OFF-DAY, AL, MC or UPL (OFFICE counts as ${NORMAL_SHIFT_HOURS}h); click a shift to change it." : ""}</p>
+        <button class="btn ghost" id="roster-save">Save as PDF</button></div>
+      <p class="muted">Week of ${fmtDate(start)}. A normal shift is ${NORMAL_SHIFT_HOURS} hours including break; time beyond that shows as OT.${edit ? " Click a box to add a shift or mark OFFICE, OFF-DAY, AL, MC or UPL; click a shift to change it." : ""}</p>
       <div class="table-wrap"><table class="roster"><thead><tr><th>Staff</th>
         ${days.map((d) => `<th class="${hol[d.date] ? "ph" : ""}">${d.dow} ${fmtDate(d.date).replace(/,? \d{4}$/, "")}${hol[d.date] ? `<br><small>${esc(hol[d.date])}</small>` : ""}</th>`).join("")}
         <th class="num">Hours</th></tr></thead>
@@ -269,7 +270,16 @@ registerView("roster", {
         : `<tr><td colspan="9" class="empty">Add staff on the Staff page first.</td></tr>`}</tbody></table></div>`;
     const sheet = () => drawRosterSheet({ start, days, employees: data.employees, shifts: data.shifts, leave: data.leave, hol, marks });
     $("#roster-print").addEventListener("click", async () => printRosterSheet(await sheet(), `Roster ${start}`));
-    $("#roster-save").addEventListener("click", async () => saveRosterSheet(await sheet(), `roster-${start}.png`));
+    $("#roster-save").addEventListener("click", async (ev) => {
+      const done = markBusy(ev.currentTarget);
+      try {
+        await saveRosterPdf(await sheet(), `roster-${start}.pdf`);
+      } catch (ex) {
+        toast(ex.message || "Could not make the PDF");
+      } finally {
+        done();
+      }
+    });
     if (!edit) return;
     const empName = (id) => {
       const e = data.employees.find((x) => x.id === id);

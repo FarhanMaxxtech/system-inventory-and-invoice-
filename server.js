@@ -58,6 +58,7 @@ vendor("/vendor/tesseract-core", "tesseract.js-core");
 vendor("/vendor/lang", "@tesseract.js-data/eng/4.0.0_best_int");
 vendor("/vendor/pdfjs", "pdfjs-dist/build");
 vendor("/vendor/xlsx", "read-excel-file/bundle");
+vendor("/vendor/jspdf", "jspdf/dist");
 
 // ---------- auth ----------
 
