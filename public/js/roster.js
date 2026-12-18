@@ -22,6 +22,190 @@ const shiftLength = (s) => {
 };
 const shiftOt = (s) => Math.max(0, shiftLength(s) - NORMAL_SHIFT_HOURS);
 
+// ---------- roster sheet: one clean picture of the week, used for Print and Save as picture ----------
+
+const loadImg = (src) =>
+  new Promise((ok) => {
+    const i = new Image();
+    i.onload = () => ok(i);
+    i.onerror = () => ok(null);
+    i.src = src;
+  });
+
+// Draws the whole week on a canvas: logo, company name, week, every day, totals and OT.
+async function drawRosterSheet({ start, days, employees, shifts, leave, hol }) {
+  const W = 1600, PAD = 48, SCALE = 2;
+  const staffW = 230, hoursW = 140, dayW = (W - PAD * 2 - staffW - hoursW) / 7;
+  const font = (w, px) => `${w} ${px}px Inter, "Segoe UI", system-ui, -apple-system, Arial, sans-serif`;
+  const C = { text: "#18181b", muted: "#6b7280", line: "#e5e7eb", head: "#f4f4f5", brand: "#29683a", chip: "#ecfdf3", ot: "#a16207", leave: "#fef9e7", ph: "#fef9e7" };
+  const chipH = 66, leaveH = 30, gap = 6, cellPad = 8, headH = 54;
+
+  const rows = employees.map((e) => {
+    const cells = days.map((d) => ({
+      shifts: shifts.filter((s) => s.employee_id === e.id && s.day === d.date),
+      leave: leave.filter((l) => l.employee_id === e.id && l.start_date <= d.date && l.end_date >= d.date),
+    }));
+    const mine = shifts.filter((s) => s.employee_id === e.id);
+    const tall = Math.max(1, ...cells.map((c) => c.shifts.length * (chipH + gap) + c.leave.length * (leaveH + gap)));
+    return { e, cells, h: Math.max(64, tall + cellPad * 2 - gap), total: mine.reduce((a, s) => a + shiftLength(s), 0), ot: mine.reduce((a, s) => a + shiftOt(s), 0) };
+  });
+
+  const topH = 150, footH = 70;
+  const tableH = headH + (rows.length ? rows.reduce((a, r) => a + r.h, 0) : 70);
+  const H = PAD + topH + tableH + footH;
+  const cv = document.createElement("canvas");
+  cv.width = W * SCALE;
+  cv.height = H * SCALE;
+  const g = cv.getContext("2d");
+  g.scale(SCALE, SCALE);
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, W, H);
+  g.textBaseline = "alphabetic";
+  const text = (t, x, y, f, color = C.text, align = "left") => {
+    g.font = f;
+    g.fillStyle = color;
+    g.textAlign = align;
+    g.fillText(t, x, y);
+  };
+  const fit = (t, f, max) => {
+    g.font = f;
+    if (g.measureText(t).width <= max) return t;
+    while (t.length > 1 && g.measureText(t + "…").width > max) t = t.slice(0, -1);
+    return t + "…";
+  };
+  const round = (x, y, w, h, r, fill) => {
+    g.beginPath();
+    g.roundRect(x, y, w, h, r);
+    g.fillStyle = fill;
+    g.fill();
+  };
+
+  // Header: logo, company, title, week
+  const logo = await loadImg("/logo.png");
+  let x = PAD;
+  if (logo) {
+    const lh = 104, lw = (logo.width / logo.height) * lh;
+    g.drawImage(logo, PAD, PAD, lw, lh);
+    x = PAD + lw + 28;
+  }
+  const company = state.settings?.company_name || "Cheevit Cheeva";
+  const legal = state.settings?.legal_name ?? "Forsee Joy Sdn Bhd";
+  text(company, x, PAD + 34, font(700, 30));
+  if (legal) text(legal, x, PAD + 62, font(500, 18), C.muted);
+  text("Weekly roster", W - PAD, PAD + 34, font(700, 30), C.brand, "right");
+  const end = days[6].date;
+  text(`${fmtDate(start)} – ${fmtDate(end)}`, W - PAD, PAD + 62, font(500, 18), C.muted, "right");
+  g.fillStyle = C.brand;
+  g.fillRect(PAD, PAD + topH - 24, W - PAD * 2, 3);
+
+  // Table
+  const tx = PAD, ty = PAD + topH;
+  const colX = (i) => tx + staffW + i * dayW;
+  round(tx, ty, W - PAD * 2, headH, 0, C.head);
+  days.forEach((d, i) => {
+    if (hol[d.date]) {
+      g.fillStyle = C.ph;
+      g.fillRect(colX(i), ty, dayW, tableH);
+    }
+  });
+  text("STAFF", tx + 14, ty + 33, font(700, 14), C.muted);
+  days.forEach((d, i) => {
+    const label = `${d.dow.toUpperCase()} ${new Date(d.date + "T00:00:00").getDate()}`;
+    text(label, colX(i) + dayW / 2, ty + (hol[d.date] ? 26 : 33), font(700, 15), C.text, "center");
+    if (hol[d.date]) text(fit(hol[d.date], font(500, 12), dayW - 12), colX(i) + dayW / 2, ty + 44, font(500, 12), C.ot, "center");
+  });
+  text("HOURS", W - PAD - 14, ty + 33, font(700, 14), C.muted, "right");
+
+  let y = ty + headH;
+  if (!rows.length) text("No staff yet.", tx + 14, y + 42, font(500, 16), C.muted);
+  rows.forEach((r, ri) => {
+    if (ri % 2 === 1) {
+      g.fillStyle = "rgba(0,0,0,.018)";
+      g.fillRect(tx, y, W - PAD * 2, r.h);
+    }
+    text(fit(r.e.preferred_name || r.e.full_name, font(700, 18), staffW - 24), tx + 14, y + 32, font(700, 18));
+    const sub = r.e.job_title || r.e.department || "";
+    if (sub) text(fit(sub, font(400, 14), staffW - 24), tx + 14, y + 54, font(400, 14), C.muted);
+    r.cells.forEach((c, i) => {
+      let cy = y + cellPad;
+      const cx = colX(i) + cellPad, cw = dayW - cellPad * 2;
+      c.leave.forEach((l) => {
+        round(cx, cy, cw, leaveH, 7, C.leave);
+        text(fit(`${l.type}${l.status === "pending" ? " (asked)" : ""}`, font(600, 13), cw - 16), cx + 9, cy + 20, font(600, 13), C.ot);
+        cy += leaveH + gap;
+      });
+      c.shifts.forEach((s) => {
+        round(cx, cy, cw, chipH, 8, C.chip);
+        text(`${s.start_time}–${s.end_time}`, cx + 9, cy + 23, font(700, 16));
+        const len = `${fmtNum(shiftLength(s))}h`;
+        text(len, cx + 9, cy + 42, font(500, 13), C.muted);
+        if (shiftOt(s) > 0) {
+          g.font = font(500, 13);
+          const lw = g.measureText(len + " · ").width;
+          text("·", cx + 9 + g.measureText(len + " ").width, cy + 42, font(500, 13), C.muted);
+          text(`${fmtNum(shiftOt(s))}h OT`, cx + 9 + lw, cy + 42, font(700, 13), C.ot);
+        }
+        if (s.role) text(fit(s.role, font(500, 13), cw - 18), cx + 9, cy + 59, font(500, 13), C.text);
+        cy += chipH + gap;
+      });
+    });
+    text(`${fmtNum(r.total)}h`, W - PAD - 14, y + 32, font(700, 18), C.text, "right");
+    text(r.ot > 0 ? `${fmtNum(r.ot)}h OT` : "no OT", W - PAD - 14, y + 54, font(r.ot > 0 ? 700 : 400, 14), r.ot > 0 ? C.ot : C.muted, "right");
+    y += r.h;
+    g.fillStyle = C.line;
+    g.fillRect(tx, y - 1, W - PAD * 2, 1);
+  });
+  // grid lines
+  g.strokeStyle = C.line;
+  g.lineWidth = 1;
+  g.strokeRect(tx + 0.5, ty + 0.5, W - PAD * 2 - 1, tableH - 1);
+  for (let i = 0; i <= 7; i++) {
+    g.fillStyle = C.line;
+    g.fillRect(colX(i), ty, 1, tableH);
+  }
+  g.fillRect(tx, ty + headH - 1, W - PAD * 2, 1);
+
+  // Footer
+  const fy = ty + tableH + 40;
+  text(`Normal shift: ${NORMAL_SHIFT_HOURS} hours including break. Time beyond that is overtime (OT).`, PAD, fy, font(400, 14), C.muted);
+  text(`Printed ${fmtDate(today())}`, W - PAD, fy, font(400, 14), C.muted, "right");
+  return cv;
+}
+
+async function printRosterSheet(cv, title) {
+  let box = $("#print-sheet");
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "print-sheet";
+    document.body.appendChild(box);
+  }
+  box.innerHTML = `<img alt="${esc(title)}" src="${cv.toDataURL("image/png")}" />`;
+  await new Promise((ok) => ($("img", box).complete ? ok() : ($("img", box).onload = ok)));
+  document.body.classList.add("printing-sheet");
+  const page = document.createElement("style");
+  page.textContent = "@page { size: A4 landscape; margin: 10mm; }";
+  document.head.appendChild(page);
+  const done = () => {
+    document.body.classList.remove("printing-sheet");
+    page.remove();
+    window.removeEventListener("afterprint", done);
+  };
+  window.addEventListener("afterprint", done);
+  window.print();
+}
+
+function saveRosterSheet(cv, filename) {
+  cv.toBlob((blob) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }, "image/png");
+}
+
 registerView("roster", {
   title: "Roster",
   icon: "📅",
@@ -52,7 +236,8 @@ registerView("roster", {
         <a class="btn ghost" href="#/roster/${mondayOf(today())}">This week</a>
         <a class="btn ghost" href="#/roster/${addDays(start, 7)}">Next week →</a>
         ${edit ? `<button class="btn" id="copy-week">Copy last week into this week</button>` : ""}
-        <button class="btn ghost no-print" onclick="window.print()">Print</button></div>
+        <button class="btn ghost" id="roster-print">Print</button>
+        <button class="btn ghost" id="roster-save">Save as picture</button></div>
       <p class="muted">Week of ${fmtDate(start)}. A normal shift is ${NORMAL_SHIFT_HOURS} hours including break; time beyond that shows as OT.${edit ? " Click a box to add a shift, or a shift to change it." : ""}</p>
       <div class="table-wrap"><table class="roster"><thead><tr><th>Staff</th>
         ${days.map((d) => `<th class="${hol[d.date] ? "ph" : ""}">${d.dow} ${fmtDate(d.date).replace(/,? \d{4}$/, "")}${hol[d.date] ? `<br><small>${esc(hol[d.date])}</small>` : ""}</th>`).join("")}
@@ -61,6 +246,9 @@ registerView("roster", {
         ${days.map((d) => cell(e, d.date)).join("")}
         ${hoursCell(data.shifts.filter((s) => s.employee_id === e.id))}</tr>`).join("")
         : `<tr><td colspan="9" class="empty">Add staff on the Staff page first.</td></tr>`}</tbody></table></div>`;
+    const sheet = () => drawRosterSheet({ start, days, employees: data.employees, shifts: data.shifts, leave: data.leave, hol });
+    $("#roster-print").addEventListener("click", async () => printRosterSheet(await sheet(), `Roster ${start}`));
+    $("#roster-save").addEventListener("click", async () => saveRosterSheet(await sheet(), `roster-${start}.png`));
     if (!edit) return;
     const empName = (id) => {
       const e = data.employees.find((x) => x.id === id);
