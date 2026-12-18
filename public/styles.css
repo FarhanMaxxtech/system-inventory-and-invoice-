@@ -583,3 +583,6 @@ td.num { white-space: nowrap; }
 .day-type label.mark-red input:checked + span { background: #b91c1c; border-color: #b91c1c; color: #fff; }
 .day-type label.mark-off input:checked + span { background: #18181b; border-color: #18181b; color: #fff; }
 .day-type input:focus-visible + span { outline: 2px solid var(--brand, #29683a); outline-offset: 2px; }
+.mark-chip.mark-office { background: #18181b; color: #fff; }
+.day-type label.mark-office span { font-weight: 800; color: #18181b; }
+.day-type label.mark-office input:checked + span { background: #18181b; border-color: #18181b; color: #fff; }
