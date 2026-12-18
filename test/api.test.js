@@ -1056,3 +1056,23 @@ test("cash flow: Excel download has a summary and a sheet per account", async ()
   assert.ok(sumText.includes("of which NOT YET BANKED") && sumText.includes("Cash not yet banked"));
   assert.equal((await fetch(base + "/cash/export.xlsx", { headers: { Authorization: `Bearer ${staffToken}` } })).status, 403);
 });
+
+test("cash flow: monthly cash sales and bank-in reports", async () => {
+  const ExcelJS = require("exceljs");
+  const t = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const get = async (p) => {
+    const r = await fetch(base + p, { headers: { Authorization: `Bearer ${adminToken}` } });
+    assert.equal(r.status, 200);
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(Buffer.from(await r.arrayBuffer()));
+    return wb.worksheets[0];
+  };
+  const sales = await get(`/cash/report/sales.xlsx?month=${t.slice(0, 7)}`);
+  const days = new Date(Date.UTC(Number(t.slice(0, 4)), Number(t.slice(5, 7)), 0)).getUTCDate();
+  assert.equal(sales.rowCount, 4 + days + 1, "one row per day plus total");
+  const last = sales.getRow(sales.rowCount);
+  assert.match(String(last.getCell(1).value), /^Total for/);
+  assert.equal(last.getCell(2).value, 1350.5);
+  const bi = await get(`/cash/report/bankins.xlsx?month=${t.slice(0, 7)}`);
+  assert.equal(bi.getRow(4).getCell(5).value, "Balance left to bank next time (RM)");
+});

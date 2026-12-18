@@ -456,7 +456,7 @@ registerView("cashbook", {
     const d = await api(`/cash/ledger?${q}`);
     const one = !!cashState.account;
     const rows = [...d.rows].reverse();
-    main.innerHTML = `<div class="page-head"><h1>History</h1><span class="spacer"></span><button class="btn ghost small" id="cb-csv">⬇ Download Excel</button></div>
+    main.innerHTML = `<div class="page-head"><h1>History</h1><span class="spacer"></span><button class="btn small" data-report="sales">⬇ Cash sales report</button><button class="btn small" data-report="bankins">⬇ Bank-in report</button></div>
       ${bigButtons()}
       <div class="toolbar">
         <div class="chips">${[["", "All"], ...m.accounts.filter((a) => a.active || String(a.id) === cashState.account).map((a) => [String(a.id), a.name])]
@@ -470,10 +470,12 @@ registerView("cashbook", {
     wireMonthPicker(main);
     wireLines(main, rows);
     $$("[data-acc]", main).forEach((b) => b.addEventListener("click", () => ((cashState.account = b.dataset.acc), route())));
-    $("#cb-csv").addEventListener("click", async () => {
-      const blob = await api(`/cash/export.xlsx?${q}`, { blob: true });
-      const acc = m.accounts.find((x) => String(x.id) === cashState.account);
-      downloadFile(`Cash flow ${monthLabel(cashState.month)}${acc ? " - " + acc.name : ""}.xlsx`, blob);
-    });
+    $$("[data-report]", main).forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const kind = btn.dataset.report;
+        const blob = await api(`/cash/report/${kind}.xlsx?month=${cashState.month}`, { blob: true });
+        downloadFile(`${kind === "sales" ? "Cash sales" : "Bank-ins"} ${monthLabel(cashState.month)}.xlsx`, blob);
+      })
+    );
   },
 });
