@@ -364,7 +364,7 @@ function linesTable(rows, { showAccount, showBalance }) {
         return `<tr class="clickable" data-line="${i}">
           <td class="nowrap">${shortDate(r.date)}</td>
           <td><strong>${esc(r.category)}</strong><div class="muted small"><span class="m-date">${shortDate(r.date)}${sub ? " · " : ""}</span>${esc(sub)}</div></td>
-          <td class="num ${r.direction === "in" ? "in" : ""}">${r.direction === "in" ? "+" : "−"} ${fmtMoney(r.amount)}</td>
+          <td class="num ${r.transfer_id ? "muted" : r.direction === "in" ? "in" : ""}" ${r.transfer_id ? 'title="Moved between your own accounts: not money in or out"' : ""}>${r.transfer_id ? "⇄" : r.direction === "in" ? "+" : "−"} ${fmtMoney(r.amount)}</td>
           ${showBalance ? `<td class="num">${fmtMoney(r.balance)}</td>` : ""}
           <td>${r.document_id ? "📎" : needsSlip ? badge("No slip", r.transfer_id ? "bad" : "warn") : ""}</td></tr>`;
       })
