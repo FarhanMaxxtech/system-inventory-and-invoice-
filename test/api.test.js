@@ -962,6 +962,9 @@ test("cash flow: accounts, money in/out, bank-in with proof, counts and checks",
   assert.equal((await call("POST", "/cash/entries", { token: adminToken, body: { account_id: drawer.data.id, entry_date: "2020-01-01", direction: "in", amount: 1, category: "Cash sales" } })).status, 400);
   assert.equal((await call("POST", "/cash/entries", { token: adminToken, body: { account_id: drawer.data.id, entry_date: "2099-01-01", direction: "in", amount: 1, category: "Cash sales" } })).status, 400);
 
+  const cm = (await call("GET", "/cash/meta", { token: adminToken })).data;
+  assert.ok(cm.out_categories.includes("Ingredients & groceries") && cm.out_categories.includes("Gas"), "cafe money-out list");
+  assert.ok(cm.in_categories.includes("GrabFood / Foodpanda / ShopeeFood payout"), "cafe money-in list");
   const sale = await call("POST", "/cash/entries", { token: adminToken, body: { account_id: drawer.data.id, entry_date: t, direction: "in", amount: 1350.5, category: "Cash sales" } });
   assert.equal(sale.status, 201);
   await call("POST", "/cash/entries", { token: adminToken, body: { account_id: drawer.data.id, entry_date: t, direction: "out", amount: 50.5, category: "Petty cash expense", description: "Ice" } });

@@ -198,7 +198,7 @@ registerView("settings", {
           ${setField("Most cash to keep on hand", numIn("cash_hold_limit", s.cash_hold_limit ?? 2000, { prefix: "RM" }), "Cash above this (in all cash accounts together) is flagged so it gets banked in. 0 turns the warning off.")}
           <div class="grid2">
             <div><h3>Money in from</h3>${listEditor("cash_in_categories", s.cash_in_categories || [], "e.g. Cash sales")}</div>
-            <div><h3>Money out for</h3>${listEditor("cash_out_categories", s.cash_out_categories || [], "e.g. Petty cash expense")}</div>
+            <div><h3>Money out for</h3>${listEditor("cash_out_categories", s.cash_out_categories || [], "e.g. Gas")}</div>
           </div>`)}
         ${section("lists", "Lists", "The choices shown in drop-down menus around the app.", `
           <div class="grid2">
