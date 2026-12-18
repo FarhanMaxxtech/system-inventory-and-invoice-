@@ -322,14 +322,20 @@ router.get("/shifts", async (req, res) => {
   const { rows: employees } = await pool.query(
     "SELECT id, emp_no, full_name, preferred_name, job_title, department FROM employees WHERE status = 'active' ORDER BY department NULLS LAST, lower(full_name)"
   );
-  res.json({ from, to, shifts, leave, holidays, employees });
+  const { rows: marks } = await pool.query(
+    "SELECT employee_id, to_char(day, 'YYYY-MM-DD') AS day, kind FROM roster_marks WHERE day BETWEEN $1 AND $2",
+    [from, to]
+  );
+  res.json({ from, to, shifts, leave, holidays, employees, marks });
 });
 
 router.post("/shifts", requirePerm("roster.edit"), async (req, res) => {
   const s = shiftInput(req.body || {});
   if (!s.employee_id || !s.day) throw new HttpError(400, "Choose the staff member and the date");
+  // A shift on a day replaces any OFF-DAY / leave mark there.
   const { rows } = await pool.query(
-    `INSERT INTO shifts (employee_id, day, start_time, end_time, break_mins, role, outlet, note, created_by)
+    `WITH gone AS (DELETE FROM roster_marks WHERE employee_id = $1 AND day = $2)
+     INSERT INTO shifts (employee_id, day, start_time, end_time, break_mins, role, outlet, note, created_by)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
     [s.employee_id, s.day, s.start_time, s.end_time, s.break_mins, s.role, s.outlet, s.note, req.user.username]
   );
@@ -351,6 +357,33 @@ router.delete("/shifts/:id", requirePerm("roster.edit"), async (req, res) => {
   res.status(204).end();
 });
 
+// Mark a day OFF-DAY / AL / MC / UPL. The mark replaces that person's shifts on that day.
+const MARK_KINDS = ["OFF", "AL", "MC", "UPL"];
+router.put("/roster-marks", requirePerm("roster.edit"), async (req, res) => {
+  const b = req.body || {};
+  const employeeId = Number(b.employee_id) || null;
+  const day = parseDate(b.day, "date");
+  const kind = String(b.kind || "").toUpperCase();
+  if (!employeeId || !day) throw new HttpError(400, "Choose the staff member and the date");
+  if (!MARK_KINDS.includes(kind)) throw new HttpError(400, "Choose OFF-DAY, AL, MC or UPL");
+  await pool.query(
+    `WITH gone AS (DELETE FROM shifts WHERE employee_id = $1 AND day = $2)
+     INSERT INTO roster_marks (employee_id, day, kind, created_by) VALUES ($1, $2, $3, $4)
+     ON CONFLICT (employee_id, day) DO UPDATE SET kind = EXCLUDED.kind, created_by = EXCLUDED.created_by, created_at = now()`,
+    [employeeId, day, kind, req.user.username]
+  );
+  await audit(null, req.user, "roster.mark", "employee", employeeId, { day, kind });
+  res.json({ ok: true });
+});
+
+router.delete("/roster-marks", requirePerm("roster.edit"), async (req, res) => {
+  const employeeId = Number(req.query.employee_id) || null;
+  const day = parseDate(String(req.query.day || ""), "date");
+  if (!employeeId || !day) throw new HttpError(400, "Choose the staff member and the date");
+  await pool.query("DELETE FROM roster_marks WHERE employee_id = $1 AND day = $2", [employeeId, day]);
+  res.status(204).end();
+});
+
 // Copy one week's roster onto another (skips anyone who already has a shift that day).
 router.post("/shifts/copy-week", requirePerm("roster.edit"), async (req, res) => {
   const from = parseDate(req.body?.from, "from week");
@@ -361,11 +394,21 @@ router.post("/shifts/copy-week", requirePerm("roster.edit"), async (req, res) =>
      SELECT s.employee_id, s.day + ($2::date - $1::date), s.start_time, s.end_time, s.break_mins, s.role, s.outlet, s.note, $3
      FROM shifts s JOIN employees e ON e.id = s.employee_id AND e.status = 'active'
      WHERE s.day BETWEEN $1::date AND $1::date + 6
-       AND NOT EXISTS (SELECT 1 FROM shifts x WHERE x.employee_id = s.employee_id AND x.day = s.day + ($2::date - $1::date))`,
+       AND NOT EXISTS (SELECT 1 FROM shifts x WHERE x.employee_id = s.employee_id AND x.day = s.day + ($2::date - $1::date))
+       AND NOT EXISTS (SELECT 1 FROM roster_marks x WHERE x.employee_id = s.employee_id AND x.day = s.day + ($2::date - $1::date))`,
     [from, to, req.user.username]
   );
-  await audit(null, req.user, "roster.copy", "roster", to, { from, to, shifts: rowCount });
-  res.json({ copied: rowCount });
+  const { rowCount: marks } = await pool.query(
+    `INSERT INTO roster_marks (employee_id, day, kind, created_by)
+     SELECT m.employee_id, m.day + ($2::date - $1::date), m.kind, $3
+     FROM roster_marks m JOIN employees e ON e.id = m.employee_id AND e.status = 'active'
+     WHERE m.day BETWEEN $1::date AND $1::date + 6
+       AND NOT EXISTS (SELECT 1 FROM shifts x WHERE x.employee_id = m.employee_id AND x.day = m.day + ($2::date - $1::date))
+     ON CONFLICT (employee_id, day) DO NOTHING`,
+    [from, to, req.user.username]
+  );
+  await audit(null, req.user, "roster.copy", "roster", to, { from, to, shifts: rowCount, marks });
+  res.json({ copied: rowCount + marks });
 });
 
 // ---------- attendance ----------

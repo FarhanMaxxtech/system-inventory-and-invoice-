@@ -557,3 +557,28 @@ td.num { white-space: nowrap; }
   .money-big { font-size: 1.35rem; }
 }
 .m-date { display: none; }
+
+/* Roster sheet: Print shows only the clean week picture, landscape */
+#print-sheet { display: none; }
+@media print {
+  body.printing-sheet #app-view, body.printing-sheet #login-view, body.printing-sheet dialog { display: none !important; }
+  body.printing-sheet #print-sheet { display: block; }
+  body.printing-sheet #print-sheet img { width: 100%; height: auto; display: block; }
+}
+
+/* Roster day marks: MC/UPL red, AL green, OFF-DAY bold black */
+.mark-chip { display: block; text-align: center; border-radius: 6px; padding: 6px; margin-bottom: 4px; font-weight: 800; letter-spacing: .02em; }
+.mark-chip.mark-off { background: #f4f4f5; color: #18181b; }
+.mark-chip.mark-al { background: #dcfce7; color: #15803d; }
+.mark-chip.mark-red { background: #fee2e2; color: #b91c1c; }
+.day-type { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.day-type label { display: block; cursor: pointer; }
+.day-type input { position: absolute; opacity: 0; pointer-events: none; }
+.day-type span { display: inline-block; padding: 6px 14px; border: 1px solid var(--border); border-radius: 999px; font-weight: 600; }
+.day-type input:checked + span { background: #18181b; color: #fff; border-color: #18181b; }
+.day-type label.mark-off span { font-weight: 800; color: #18181b; }
+.day-type label.mark-al span { color: #15803d; }
+.day-type label.mark-red span { color: #b91c1c; }
+.day-type label.mark-al input:checked + span { background: #15803d; border-color: #15803d; color: #fff; }
+.day-type label.mark-red input:checked + span { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+.day-type input:focus-visible + span { outline: 2px solid var(--brand, #29683a); outline-offset: 2px; }
