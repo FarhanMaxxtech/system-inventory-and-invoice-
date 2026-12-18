@@ -44,12 +44,12 @@ router.get("/cash-files/:id", requirePerm("cash.view"), async (req, res) => {
 // Every line that moves money in an account: entries keyed in here, plus invoice payments.
 const LINES = `
   SELECT 'entry' AS source, e.id, e.account_id, e.entry_date AS date, e.direction, e.amount, e.category,
-         e.description, e.reference, e.document_id, e.transfer_id, e.check_id, NULL::int AS invoice_id,
+         e.description, e.reference, e.document_id, e.transfer_id, e.check_id, e.carried, NULL::int AS invoice_id,
          e.verified_by, e.verified_at, e.created_by, e.created_at
   FROM cash_entries e
   UNION ALL
   SELECT 'payment', p.id, a.id, p.paid_on, CASE WHEN v.kind = 'credit_note' THEN 'in' ELSE 'out' END, p.amount, 'Supplier payment',
-         COALESCE(v.supplier_name, s.name, 'Supplier') || COALESCE(' · ' || v.invoice_no, ''), p.reference, p.document_id, NULL, NULL, p.invoice_id,
+         COALESCE(v.supplier_name, s.name, 'Supplier') || COALESCE(' · ' || v.invoice_no, ''), p.reference, p.document_id, NULL, NULL, NULL, p.invoice_id,
          p.verified_by, p.verified_at, p.created_by, p.created_at
   FROM payments p
   JOIN invoices v ON v.id = p.invoice_id
@@ -154,17 +154,14 @@ router.get("/cash/overview", requirePerm("cash.view"), async (req, res) => {
   });
 });
 
-router.get("/cash/ledger", requirePerm("cash.view"), async (req, res) => {
-  const accountId = Number(req.query.account_id) || null;
-  const from = parseDate(req.query.from ? String(req.query.from) : undefined) || `${todayMY().slice(0, 7)}-01`;
-  const to = parseDate(req.query.to ? String(req.query.to) : undefined) || todayMY();
+async function ledger(db, { accountId, from, to }) {
   const params = [from, to];
   let where = "l.date BETWEEN $1 AND $2";
   if (accountId) {
     params.push(accountId);
     where += ` AND l.account_id = $${params.length}`;
   }
-  const { rows } = await pool.query(
+  const { rows } = await db.query(
     `SELECT l.*, a.name AS account_name, a.kind AS account_kind,
        (SELECT a2.name FROM cash_entries t JOIN cash_accounts a2 ON a2.id = t.account_id
         WHERE l.source = 'entry' AND t.transfer_id = l.transfer_id AND t.id <> l.id LIMIT 1) AS other_account
@@ -177,7 +174,7 @@ router.get("/cash/ledger", requirePerm("cash.view"), async (req, res) => {
   if (accountId) {
     const prev = new Date(`${from}T00:00:00Z`);
     prev.setUTCDate(prev.getUTCDate() - 1);
-    opening = await accountBalance(pool, accountId, prev.toISOString().slice(0, 10));
+    opening = await accountBalance(db, accountId, prev.toISOString().slice(0, 10));
     let run = opening;
     for (const r of rows) {
       run = round2(run + (r.direction === "in" ? r.amount : -r.amount));
@@ -187,7 +184,121 @@ router.get("/cash/ledger", requirePerm("cash.view"), async (req, res) => {
   }
   const money_in = round2(rows.filter((r) => r.direction === "in").reduce((t, r) => t + r.amount, 0));
   const money_out = round2(rows.filter((r) => r.direction === "out").reduce((t, r) => t + r.amount, 0));
-  res.json({ from, to, account_id: accountId, opening, closing, money_in, money_out, rows });
+  return { from, to, account_id: accountId, opening, closing, money_in, money_out, rows };
+}
+
+const rangeOf = (q) => ({
+  from: parseDate(q.from ? String(q.from) : undefined) || `${todayMY().slice(0, 7)}-01`,
+  to: parseDate(q.to ? String(q.to) : undefined) || todayMY(),
+});
+
+router.get("/cash/ledger", requirePerm("cash.view"), async (req, res) => {
+  res.json(await ledger(pool, { accountId: Number(req.query.account_id) || null, ...rangeOf(req.query) }));
+});
+
+// Excel download: a summary sheet, then one sheet per account with its running balance.
+router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
+  const ExcelJS = require("exceljs");
+  const { from, to } = rangeOf(req.query);
+  const only = Number(req.query.account_id) || null;
+  const s = await getSettings();
+  const accounts = (await balances(pool)).filter((a) => (only ? a.id === only : a.active));
+  const books = [];
+  for (const a of accounts) books.push({ a, l: await ledger(pool, { accountId: a.id, from, to }) });
+
+  const nice = (d) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  const asDate = (d) => new Date(`${d}T00:00:00Z`);
+  const MONEY = '#,##0.00;[Red]-#,##0.00;"-"';
+  const company = s.company_name || "Cheevit Cheeva";
+  const period = `${nice(from)} to ${nice(to)}`;
+  const green = "FF29683A";
+  const thin = { style: "thin", color: { argb: "FFD9D9DE" } };
+  const wb = new ExcelJS.Workbook();
+  wb.creator = company;
+
+  const titleRows = (ws, title, cols) => {
+    ws.mergeCells(1, 1, 1, cols);
+    ws.getCell(1, 1).value = `${company} · ${title}`;
+    ws.getCell(1, 1).font = { bold: true, size: 14, color: { argb: green } };
+    ws.mergeCells(2, 1, 2, cols);
+    ws.getCell(2, 1).value = `${period}${s.legal_name ? "  ·  " + s.legal_name : ""}`;
+    ws.getCell(2, 1).font = { size: 10, color: { argb: "FF71717A" } };
+    ws.getRow(1).height = 22;
+  };
+  const header = (row, firstNum) => {
+    row.eachCell((c) => {
+      c.font = { bold: true, color: { argb: "FFFFFFFF" } };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: green } };
+      c.alignment = { vertical: "middle", horizontal: c.col >= firstNum && c.col < firstNum + 4 ? "right" : "left", wrapText: true };
+    });
+    row.height = 32;
+  };
+  const boldRow = (row, fill = "FFF4F4F5") =>
+    row.eachCell({ includeEmpty: true }, (c) => {
+      c.font = { bold: true };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
+      c.border = { top: thin, bottom: thin };
+    });
+
+  // Summary
+  const sum = wb.addWorksheet("Summary", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
+  sum.columns = [{ width: 26 }, { width: 12 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }];
+  titleRows(sum, "Cash flow summary", 6);
+  sum.getRow(4).values = ["Account", "Type", "Start balance (RM)", "Money in (RM)", "Money out (RM)", "End balance (RM)"];
+  header(sum.getRow(4), 3);
+  sum.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  for (const { a, l } of books) {
+    const r = sum.addRow([a.name, a.kind === "cash" ? "Cash" : "Bank", l.opening, l.money_in, l.money_out, l.closing]);
+    [3, 4, 5, 6].forEach((c) => (r.getCell(c).numFmt = MONEY));
+    r.eachCell((c) => (c.border = { bottom: thin }));
+  }
+  const tot = sum.addRow(["Total", "", ...["opening", "money_in", "money_out", "closing"].map((k) => round2(books.reduce((t, b) => t + (b.l[k] || 0), 0)))]);
+  [3, 4, 5, 6].forEach((c) => (tot.getCell(c).numFmt = MONEY));
+  boldRow(tot);
+
+  // One sheet per account
+  const used = new Set(["summary"]);
+  for (const { a, l } of books) {
+    let name = a.name.replace(/[\\/?*\[\]:]/g, " ").slice(0, 28) || "Account";
+    while (used.has(name.toLowerCase())) name += "_";
+    used.add(name.toLowerCase());
+    const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
+    ws.columns = [{ width: 14 }, { width: 24 }, { width: 44 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 8 }, { width: 14 }];
+    titleRows(ws, `${a.name} (${a.kind === "cash" ? "cash" : "bank"})`, 10);
+    ws.getRow(4).values = ["Date", "Type", "Note", "Reference", "Money in (RM)", "Money out (RM)", "Balance (RM)", "Carried to next bank-in (RM)", "Slip", "Entered by"];
+    header(ws.getRow(4), 5);
+    const open = ws.addRow([asDate(from), "Start balance", "", "", null, null, l.opening]);
+    open.getCell(1).numFmt = "d mmm yyyy";
+    open.getCell(7).numFmt = MONEY;
+    open.eachCell({ includeEmpty: true }, (c) => (c.font = { italic: true, color: { argb: "FF52525B" } }));
+    open.getCell(1).alignment = { horizontal: "left" };
+    for (const r of l.rows) {
+      const note = [r.description, r.other_account ? `${r.direction === "out" ? "to" : "from"} ${r.other_account}` : ""].filter(Boolean).join(" · ");
+      const row = ws.addRow([asDate(r.date), r.category, note, r.reference || "", r.direction === "in" ? r.amount : null, r.direction === "out" ? r.amount : null, r.balance,
+        r.transfer_id && r.direction === "out" && r.carried != null ? r.carried : null,
+        r.document_id ? "Yes" : r.check_id || r.invoice_id || (r.direction === "in" && !r.transfer_id) ? "" : "No", r.created_by || ""]);
+      row.getCell(1).numFmt = "d mmm yyyy";
+      [5, 6, 7, 8].forEach((c) => (row.getCell(c).numFmt = MONEY));
+      row.getCell(3).alignment = { wrapText: true, vertical: "top" };
+      row.eachCell({ includeEmpty: true }, (c) => {
+        c.border = { bottom: thin };
+        if (c.col !== 3) c.alignment = { vertical: "top", horizontal: c.col >= 5 && c.col <= 8 ? "right" : c.col === 9 ? "center" : "left" };
+      });
+      if (r.direction === "in") row.getCell(5).font = { name: "Calibri", size: 11, color: { argb: "FF15803D" } };
+      if (row.getCell(8).value) row.getCell(8).font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFB45309" } };
+      if (row.getCell(9).value === "No") row.getCell(9).font = { color: { argb: "FFB91C1C" }, bold: true };
+    }
+    const t = ws.addRow(["", "Total / end balance", "", "", l.money_in, l.money_out, l.closing]);
+    [5, 6, 7].forEach((c) => (t.getCell(c).numFmt = MONEY));
+    boldRow(t);
+    ws.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  }
+
+  const file = `Cash flow ${from} to ${to}.xlsx`;
+  res.set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.set("Content-Disposition", `attachment; filename="${file}"`);
+  await wb.xlsx.write(res);
+  res.end();
 });
 
 // ---------- money in / out ----------
@@ -305,21 +416,22 @@ router.post("/cash/transfers", requirePerm("cash.record"), async (req, res) => {
     const category = fromAcc.kind === "cash" && toAcc.kind === "bank" ? "Bank in" : fromAcc.kind === "bank" && toAcc.kind === "cash" ? "Cash withdrawal" : "Transfer";
     // Note what stays behind in the drawer: the float, plus anything carried to the next bank-in.
     let description = textOrNull(b.description);
+    let carried = null;
     if (fromAcc.kind === "cash") {
       const carry = round2(available - amount - Number(fromAcc.float_amount || 0));
+      carried = Math.max(0, carry);
       const parts = [];
       if (Number(fromAcc.float_amount) > 0) parts.push(`float RM ${Number(fromAcc.float_amount).toFixed(2)} kept`);
-      if (carry > 0.005) parts.push(`RM ${carry.toFixed(2)} carried to next bank-in`);
-      else if (carry < -0.005) parts.push(`float short by RM ${(-carry).toFixed(2)}`);
+      if (carry < -0.005) parts.push(`float short by RM ${(-carry).toFixed(2)}`);
       if (parts.length) description = [description, parts.join(", ")].filter(Boolean).join(" · ");
     }
     const reference = textOrNull(b.reference);
     const docId = Number(b.document_id) || null;
     const ins = (accId, dir) =>
       db.query(
-        `INSERT INTO cash_entries (account_id, entry_date, direction, amount, category, description, reference, document_id, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-        [accId, date, dir, amount, category, description, reference, docId, req.user.username]
+        `INSERT INTO cash_entries (account_id, entry_date, direction, amount, category, description, reference, document_id, created_by, carried)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+        [accId, date, dir, amount, category, description, reference, docId, req.user.username, carried]
       );
     const out = (await ins(fromAcc.id, "out")).rows[0].id;
     const inn = (await ins(toAcc.id, "in")).rows[0].id;

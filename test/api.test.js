@@ -1003,7 +1003,9 @@ test("cash flow: accounts, money in/out, bank-in with proof, counts and checks",
   assert.equal(line.other_account, "Cash drawer");
   assert.equal(line.document_id, doc.id);
   const carry = Math.round((drawerBal - 1000 - 200) * 100) / 100;
-  assert.match(line.description, new RegExp(`float RM 200.00 kept, RM ${carry.toFixed(2)} carried to next bank-in`));
+  assert.match(line.description, /float RM 200.00 kept/);
+  const outLine = (await call("GET", `/cash/ledger?account_id=${drawer.data.id}&from=${t}&to=${t}`, { token: adminToken })).data.rows.find((r) => r.transfer_id);
+  assert.equal(outLine.carried, carry);
   assert.equal((await call("GET", "/cash/meta", { token: adminToken })).data.bankin_step, 5);
 
   // Tick against the statement; a ticked line can't be deleted until unticked.
@@ -1033,4 +1035,21 @@ test("cash flow: accounts, money in/out, bank-in with proof, counts and checks",
   const dash = (await call("GET", "/dashboard", { token: adminToken })).data;
   assert.equal(dash.cash_accounts, 2);
   assert.equal(typeof dash.cash_on_hand, "number");
+});
+
+test("cash flow: Excel download has a summary and a sheet per account", async () => {
+  const ExcelJS = require("exceljs");
+  const res = await fetch(base + "/cash/export.xlsx", { headers: { Authorization: `Bearer ${adminToken}` } });
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get("content-type"), /spreadsheetml/);
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ["Summary", "Cash drawer", "Maybank"]);
+  const ws = wb.getWorksheet("Cash drawer");
+  assert.equal(ws.getRow(4).getCell(1).value, "Date");
+  assert.equal(ws.getRow(4).getCell(8).value, "Carried to next bank-in (RM)");
+  assert.ok(ws.getRow(6).getCell(1).value instanceof Date, "dates are real dates");
+  assert.equal(ws.getRow(6).getCell(1).numFmt, "d mmm yyyy");
+  assert.ok(ws.getColumn(1).width >= 12);
+  assert.equal((await fetch(base + "/cash/export.xlsx", { headers: { Authorization: `Bearer ${staffToken}` } })).status, 403);
 });
