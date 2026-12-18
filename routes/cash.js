@@ -225,11 +225,11 @@ router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
     ws.getCell(2, 1).font = { size: 10, color: { argb: "FF71717A" } };
     ws.getRow(1).height = 22;
   };
-  const header = (row, firstNum) => {
+  const header = (row, firstNum, count = 4) => {
     row.eachCell((c) => {
       c.font = { bold: true, color: { argb: "FFFFFFFF" } };
       c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: green } };
-      c.alignment = { vertical: "middle", horizontal: c.col >= firstNum && c.col < firstNum + 4 ? "right" : "left", wrapText: true };
+      c.alignment = { vertical: "middle", horizontal: c.col >= firstNum && c.col < firstNum + count ? "right" : "left", wrapText: true };
     });
     row.height = 32;
   };
@@ -240,24 +240,87 @@ router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
       c.border = { top: thin, bottom: thin };
     });
 
-  // Summary
-  const sum = wb.addWorksheet("Summary", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
-  sum.columns = [{ width: 26 }, { width: 12 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }];
-  titleRows(sum, "Cash flow summary", 6);
-  sum.getRow(4).values = ["Account", "Type", "Start balance (RM)", "Money in (RM)", "Money out (RM)", "End balance (RM)"];
-  header(sum.getRow(4), 3);
-  sum.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  // Summary: a plain statement per account (start, + in, − out, = now), then the drawer split into
+  // float and cash not yet banked, then the total money the business has.
+  const sum = wb.addWorksheet("Summary", { views: [{ showGridLines: false }] });
+  sum.columns = [{ width: 46 }, { width: 20 }];
+  titleRows(sum, "Cash flow summary", 2);
+  sum.pageSetup = { orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  const pick = (l, f) => round2(l.rows.filter(f).reduce((t, r) => t + r.amount, 0));
+  const line = (label, value, { bold = false, sign = "", fill, color, indent = 0 } = {}) => {
+    const r = sum.addRow([label, value]);
+    r.getCell(1).alignment = { indent };
+    r.getCell(2).numFmt = sign === "-" ? '"− "#,##0.00;"− "#,##0.00;"-"' : sign === "+" ? '"+ "#,##0.00;"− "#,##0.00;"-"' : MONEY;
+    r.getCell(2).alignment = { horizontal: "right" };
+    r.eachCell({ includeEmpty: true }, (c) => {
+      c.font = { name: "Calibri", size: bold ? 12 : 11, bold, color: color ? { argb: color } : undefined };
+      c.border = { bottom: thin };
+      if (fill) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
+    });
+    return r;
+  };
+  const heading = (text) => {
+    sum.addRow([]);
+    const r = sum.addRow([text, "RM"]);
+    header(r, 2);
+    r.height = 22;
+  };
+  let notBanked = 0;
+  let floatTotal = 0;
   for (const { a, l } of books) {
-    const r = sum.addRow([a.name, a.kind === "cash" ? "Cash" : "Bank", l.opening, l.money_in, l.money_out, l.closing]);
-    [3, 4, 5, 6].forEach((c) => (r.getCell(c).numFmt = MONEY));
-    r.eachCell((c) => (c.border = { bottom: thin }));
+    heading(a.kind === "cash" ? `💵 ${a.name}` : `🏦 ${a.name}`);
+    line(`Balance on ${nice(from)}`, l.opening, { indent: 1 });
+    if (a.kind === "cash") {
+      line("Sales & other money in", pick(l, (r) => r.direction === "in" && !r.transfer_id), { sign: "+", indent: 1 });
+      line("Spent from the drawer", pick(l, (r) => r.direction === "out" && !r.transfer_id), { sign: "-", indent: 1 });
+      line("Banked in", pick(l, (r) => r.direction === "out" && r.transfer_id), { sign: "-", indent: 1 });
+      line(`Cash in the drawer on ${nice(to)}`, l.closing, { bold: true, fill: "FFF4F4F5" });
+      const fl = Math.min(Number(a.float_amount || 0), Math.max(0, l.closing));
+      const nb = round2(l.closing - fl);
+      floatTotal += fl;
+      notBanked += nb;
+      line("of which float (stays in the drawer)", fl, { indent: 2, color: "FF52525B" });
+      line("of which NOT YET BANKED", nb, { indent: 2, bold: true, color: "FFB45309", fill: "FFFFF7ED" });
+    } else {
+      line("Banked in from the drawer", pick(l, (r) => r.direction === "in" && r.transfer_id), { sign: "+", indent: 1 });
+      line("Other money in (card, QR, delivery apps…)", pick(l, (r) => r.direction === "in" && !r.transfer_id), { sign: "+", indent: 1 });
+      line("Paid out from the bank", pick(l, (r) => r.direction === "out"), { sign: "-", indent: 1 });
+      line(`Bank balance on ${nice(to)}`, l.closing, { bold: true, fill: "FFF4F4F5" });
+    }
   }
-  const tot = sum.addRow(["Total", "", ...["opening", "money_in", "money_out", "closing"].map((k) => round2(books.reduce((t, b) => t + (b.l[k] || 0), 0)))]);
-  [3, 4, 5, 6].forEach((c) => (tot.getCell(c).numFmt = MONEY));
-  boldRow(tot);
+  const cashTotal = round2(books.filter((b) => b.a.kind === "cash").reduce((t, b) => t + b.l.closing, 0));
+  const bankTotal = round2(books.filter((b) => b.a.kind === "bank").reduce((t, b) => t + b.l.closing, 0));
+  heading(`All money on ${nice(to)}`);
+  line("In the bank", bankTotal, { indent: 1 });
+  line("Float in the drawer", round2(floatTotal), { indent: 1 });
+  line("Cash not yet banked", round2(notBanked), { indent: 1, bold: true, color: "FFB45309" });
+  line("Total", round2(cashTotal + bankTotal), { bold: true, fill: "FFE7F1EA", color: green });
+
+  // Bank-ins: what was banked, what was left for next time, and whether the slip is there.
+  const bankIns = books.filter((b) => b.a.kind === "cash").flatMap((b) => b.l.rows.filter((r) => r.transfer_id && r.direction === "out").map((r) => ({ ...r, from: b.a.name })));
+  if (bankIns.length) {
+    const ws = wb.addWorksheet("Bank-ins", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
+    ws.columns = [{ width: 14 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 22 }, { width: 10 }, { width: 14 }];
+    titleRows(ws, "Bank-ins", 7);
+    ws.getRow(4).values = ["Date", "From", "To", "Banked in (RM)", "Not yet banked after (RM)", "Slip", "Entered by"];
+    header(ws.getRow(4), 4, 2);
+    for (const r of bankIns) {
+      const row = ws.addRow([asDate(r.date), r.from, r.other_account || "", r.amount, r.carried, r.document_id ? "Yes" : "No", r.created_by || ""]);
+      row.getCell(1).numFmt = "d mmm yyyy";
+      row.getCell(1).alignment = { horizontal: "left" };
+      [4, 5].forEach((c) => (row.getCell(c).numFmt = MONEY));
+      row.getCell(6).alignment = { horizontal: "center" };
+      if (!r.document_id) row.getCell(6).font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFB91C1C" } };
+      row.eachCell({ includeEmpty: true }, (c) => (c.border = { bottom: thin }));
+    }
+    const t = ws.addRow(["", "Total banked", "", round2(bankIns.reduce((x, r) => x + r.amount, 0))]);
+    t.getCell(4).numFmt = MONEY;
+    boldRow(t);
+    ws.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  }
 
   // One sheet per account
-  const used = new Set(["summary"]);
+  const used = new Set(["summary", "bank-ins"]);
   for (const { a, l } of books) {
     let name = a.name.replace(/[\\/?*\[\]:]/g, " ").slice(0, 28) || "Account";
     while (used.has(name.toLowerCase())) name += "_";
@@ -265,7 +328,7 @@ router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
     const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
     ws.columns = [{ width: 14 }, { width: 24 }, { width: 44 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 8 }, { width: 14 }];
     titleRows(ws, `${a.name} (${a.kind === "cash" ? "cash" : "bank"})`, 10);
-    ws.getRow(4).values = ["Date", "Type", "Note", "Reference", "Money in (RM)", "Money out (RM)", "Balance (RM)", "Carried to next bank-in (RM)", "Slip", "Entered by"];
+    ws.getRow(4).values = ["Date", "Type", "Note", "Reference", "Money in (RM)", "Money out (RM)", "Balance (RM)", "Not yet banked after (RM)", "Slip", "Entered by"];
     header(ws.getRow(4), 5);
     const open = ws.addRow([asDate(from), "Start balance", "", "", null, null, l.opening]);
     open.getCell(1).numFmt = "d mmm yyyy";

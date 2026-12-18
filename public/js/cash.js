@@ -134,7 +134,7 @@ async function bankInDialog() {
       [`In ${a.name} now`, fmtMoney(a.balance)],
       ...(floatOf(a) ? [["Float, stays in the drawer", `− ${fmtMoney(floatOf(a))}`]] : []),
       ["Bank in now", `− ${fmtMoney(amount)}`],
-      [carry >= 0 ? "Carried to next bank-in" : "Float will be short by", fmtMoney(Math.abs(carry))],
+      [carry >= 0 ? "Not yet banked (goes in next time)" : "Float will be short by", fmtMoney(Math.abs(carry))],
     ];
     $("#bi-sum", form).innerHTML = `<dl>${rows.map(([k, v], i) => `<dt class="${i === rows.length - 1 ? (carry < 0 ? "bad" : "total") : ""}">${esc(k)}</dt><dd class="${i === rows.length - 1 ? (carry < 0 ? "bad" : "total") : ""}">${v}</dd>`).join("")}</dl>`;
   };
@@ -308,7 +308,7 @@ function lineDialog(r) {
     ["Account", r.account_name + (r.other_account ? ` (${r.direction === "out" ? "to" : "from"} ${r.other_account})` : "")],
     ["Amount", `${r.direction === "in" ? "+" : "−"} ${fmtMoney(r.amount)}`],
     ["Note", r.description],
-    ["Carried to next bank-in", r.transfer_id && r.direction === "out" && r.carried != null ? fmtMoney(r.carried) : ""],
+    ["Not yet banked after this", r.transfer_id && r.direction === "out" && r.carried != null ? fmtMoney(r.carried) : ""],
     ["Reference", r.reference],
     ["Entered by", r.created_by],
     ["Seen on bank statement", r.verified_at ? `ticked by ${r.verified_by}, ${fmtDateTime(r.verified_at)}` : ""],
@@ -359,7 +359,7 @@ function linesTable(rows, { showAccount, showBalance }) {
     <tbody>${rows
       .map((r, i) => {
         const needsSlip = !r.document_id && !r.check_id && !r.invoice_id && (r.transfer_id || r.direction === "out");
-        const carried = r.transfer_id && r.direction === "out" && r.carried > 0 ? `RM ${Number(r.carried).toFixed(2)} carried to next bank-in` : "";
+        const carried = r.transfer_id && r.direction === "out" && r.carried > 0 ? `RM ${Number(r.carried).toFixed(2)} not yet banked` : "";
         const sub = [showAccount ? r.account_name : "", r.description, carried].filter(Boolean).join(" · ");
         return `<tr class="clickable" data-line="${i}">
           <td class="nowrap">${shortDate(r.date)}</td>
@@ -414,7 +414,9 @@ registerView("cash", {
       return `<div class="card money-card ${a.balance < 0 ? "neg" : ""}">
         <span class="muted">${a.kind === "cash" ? "💵" : "🏦"} ${esc(a.name)}</span>
         <span class="money-big">${fmtMoney(a.balance)}</span>
-        ${a.kind === "cash" && floatOf(a) ? `<span class="hint">Float ${fmtMoney(floatOf(a))} · ready to bank ${fmtMoney(suggestedBankIn(a, d.bankin_step || 5))}</span>` : ""}
+        ${a.kind === "cash" ? `<div class="split">
+            <div><span class="muted">Float</span><strong>${fmtMoney(Math.min(floatOf(a), Math.max(0, a.balance)))}</strong></div>
+            <div class="not-banked"><span>Not yet banked</span><strong>${fmtMoney(Math.max(0, a.balance - floatOf(a)))}</strong></div></div>` : ""}
         <span class="hint">${esc(checkText)}</span>
         ${can("cash.record") ? `<button class="btn small" data-cash="count" data-account="${a.id}">${a.kind === "cash" ? "Count cash" : "Check balance"}</button>` : ""}</div>`;
     };

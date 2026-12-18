@@ -591,3 +591,8 @@ td.num { white-space: nowrap; }
 .mark-chip.mark-office { background: #18181b; color: #fff; }
 .day-type label.mark-office span { font-weight: 800; color: #18181b; }
 .day-type label.mark-office input:checked + span { background: #18181b; border-color: #18181b; color: #fff; }
+.money-card .split { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; width: 100%; }
+.money-card .split > div { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 10px; background: #f6f6f7; }
+.money-card .split strong { font-size: 1.05rem; }
+.money-card .split .not-banked { background: #fff7ed; color: #b45309; }
+.money-card .split .not-banked span { font-weight: 600; font-size: .85rem; }

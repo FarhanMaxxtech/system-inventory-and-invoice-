@@ -1047,9 +1047,12 @@ test("cash flow: Excel download has a summary and a sheet per account", async ()
   assert.deepEqual(wb.worksheets.map((w) => w.name), ["Summary", "Cash drawer", "Maybank"]);
   const ws = wb.getWorksheet("Cash drawer");
   assert.equal(ws.getRow(4).getCell(1).value, "Date");
-  assert.equal(ws.getRow(4).getCell(8).value, "Carried to next bank-in (RM)");
+  assert.equal(ws.getRow(4).getCell(8).value, "Not yet banked after (RM)");
   assert.ok(ws.getRow(6).getCell(1).value instanceof Date, "dates are real dates");
   assert.equal(ws.getRow(6).getCell(1).numFmt, "d mmm yyyy");
   assert.ok(ws.getColumn(1).width >= 12);
+  const sumText = [];
+  wb.getWorksheet("Summary").eachRow((r) => sumText.push(String(r.getCell(1).value)));
+  assert.ok(sumText.includes("of which NOT YET BANKED") && sumText.includes("Cash not yet banked"));
   assert.equal((await fetch(base + "/cash/export.xlsx", { headers: { Authorization: `Bearer ${staffToken}` } })).status, 403);
 });
