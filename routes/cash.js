@@ -62,7 +62,7 @@ async function balances(db, date = todayMY()) {
     `SELECT a.*, (a.opening_balance + COALESCE((
         SELECT sum(CASE WHEN l.direction = 'in' THEN l.amount ELSE -l.amount END)
         FROM (${LINES}) l WHERE l.account_id = a.id AND l.date <= $1), 0))::numeric(14,2) AS balance
-     FROM cash_accounts a ORDER BY a.active DESC, a.kind, lower(a.name)`,
+     FROM cash_accounts a ORDER BY a.active DESC, a.kind = 'bank', a.id`,
     [date]
   );
   return rows;
@@ -105,7 +105,7 @@ router.get("/cash/overview", requirePerm("cash.view"), async (req, res) => {
     balances(pool),
     pool.query(
       `SELECT l.direction, l.category, sum(l.amount)::numeric(14,2) AS total, count(*)::int AS lines
-       FROM (${LINES}) l WHERE l.date BETWEEN $1 AND $2 AND l.transfer_id IS NULL
+       FROM (${LINES}) l WHERE l.date BETWEEN $1 AND $2 AND l.transfer_id IS NULL AND l.check_id IS NULL
        GROUP BY 1, 2 ORDER BY 1, 3 DESC`,
       [from, to]
     ),

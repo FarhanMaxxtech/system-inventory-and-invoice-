@@ -257,7 +257,7 @@ const GROUPS = [
   { key: "stock", title: "Stock", views: [["stock", "Items"], ["counts", "Counts"], ["history", "History"], ["purchasing", "Purchasing"], ["suppliers", "Suppliers"], ["stockreports", "Reports"]] },
   { key: "team", title: "Team", views: [["staff", "Staff"], ["roster", "Roster"], ["payroll", "Payroll"], ["ops", "Daily operations"], ["eotm", "Employee of the Month"], ["teamreports", "Reports"]] },
   { key: "business", title: "Business", views: [["invoices", "Invoices & expenses"], ["customers", "Customers"], ["bizreports", "Reports"]] },
-  { key: "cash", title: "Cash flow", views: [["cash", "Overview"], ["cashbook", "Cash book"], ["cashchecks", "Counts & checks"], ["cashaccounts", "Accounts"]] },
+  { key: "cash", title: "Cash flow", views: [["cash", "Overview"], ["cashbook", "History"]] },
   { key: "settings", title: "Settings", bottom: true, views: [["settings", "Settings"], ["users", "Users"], ["audit", "Audit log"]] },
 ];
 const groupOf = (name) => GROUPS.find((g) => g.views.some(([v]) => v === name));

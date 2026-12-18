@@ -503,9 +503,52 @@ a { color: var(--text); }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* Cash flow */
-.cash-actions { flex-wrap: wrap; }
-.denoms { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.cash-buttons { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+.cash-buttons .btn { padding: 16px 10px; font-size: 1.05rem; font-weight: 600; justify-content: center; }
+.cash-buttons .btn span { font-size: 1.2rem; margin-right: 4px; }
+.cash-buttons .btn.in { background: var(--ok); border-color: var(--ok); color: #fff; }
+.cash-buttons .btn.out { background: var(--bad-bg); border-color: #f5c2c2; color: var(--bad); }
+.money-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 12px 0; }
+.money-card { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.money-big { font-size: 2rem; font-weight: 700; letter-spacing: -.02em; }
+.money-card.neg .money-big { color: var(--bad); }
+.month-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.month-head h3 { margin: 0; }
+.month-pick { display: flex; align-items: center; gap: 6px; }
+.in-out { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 12px; }
+.in-out > div { display: flex; flex-direction: column; gap: 4px; }
+.money-mid { font-size: 1.35rem; font-weight: 700; }
+.in { color: var(--ok); }
+.seg { display: flex; flex-wrap: wrap; gap: 6px; }
+.seg label { margin: 0; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: inline-block; padding: 9px 16px; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; color: var(--text); }
+.seg input:checked + span { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.big-input { font-size: 1.4rem !important; font-weight: 600; }
+.count-result { padding: 12px 14px; border-radius: var(--radius); background: #f6f6f7; margin: 4px 0 8px; }
+.count-result.ok { background: var(--ok-bg); color: var(--ok); font-weight: 600; }
+.count-result.bad { background: var(--bad-bg); color: var(--bad); font-weight: 600; }
+.denoms { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px; margin: 8px 0; }
 .denom { font-size: .8rem; }
 .denom input { width: 100%; }
+details summary { cursor: pointer; margin: 4px 0; }
 .checks { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 4px 0; }
+.acc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.setup-card { max-width: 460px; display: flex; flex-direction: column; gap: 10px; }
+table.cash-lines tr.clickable { cursor: pointer; }
+table.cash-lines tr.clickable:hover td { background: #fafafa; }
+.small { font-size: .85rem; }
+@media (max-width: 700px) {
+  .cash-buttons .btn { padding: 14px 4px; font-size: .95rem; }
+  .in-out { grid-template-columns: 1fr 1fr; }
+  table.cash-lines td, table.cash-lines th { padding-left: 8px; padding-right: 8px; }
+}
 td.num { white-space: nowrap; }
+.nowrap { white-space: nowrap; }
+@media (max-width: 700px) {
+  table.cash-lines td:first-child, table.cash-lines th:first-child { display: none; }
+  .m-date { display: inline !important; }
+  .money-cards { grid-template-columns: 1fr 1fr; }
+  .money-big { font-size: 1.35rem; }
+}
+.m-date { display: none; }
