@@ -134,7 +134,7 @@ async function bankInDialog() {
       [`In ${a.name} now`, fmtMoney(a.balance)],
       ...(floatOf(a) ? [["Float, stays in the drawer", `− ${fmtMoney(floatOf(a))}`]] : []),
       ["Bank in now", `− ${fmtMoney(amount)}`],
-      [carry >= 0 ? "Carried to next bank-in" : "Float will be short by", fmtMoney(Math.abs(carry))],
+      [carry >= 0 ? "Not yet banked (goes in next time)" : "Float will be short by", fmtMoney(Math.abs(carry))],
     ];
     $("#bi-sum", form).innerHTML = `<dl>${rows.map(([k, v], i) => `<dt class="${i === rows.length - 1 ? (carry < 0 ? "bad" : "total") : ""}">${esc(k)}</dt><dd class="${i === rows.length - 1 ? (carry < 0 ? "bad" : "total") : ""}">${v}</dd>`).join("")}</dl>`;
   };
@@ -308,7 +308,7 @@ function lineDialog(r) {
     ["Account", r.account_name + (r.other_account ? ` (${r.direction === "out" ? "to" : "from"} ${r.other_account})` : "")],
     ["Amount", `${r.direction === "in" ? "+" : "−"} ${fmtMoney(r.amount)}`],
     ["Note", r.description],
-    ["Carried to next bank-in", r.transfer_id && r.direction === "out" && r.carried != null ? fmtMoney(r.carried) : ""],
+    ["Not yet banked after this", r.transfer_id && r.direction === "out" && r.carried != null ? fmtMoney(r.carried) : ""],
     ["Reference", r.reference],
     ["Entered by", r.created_by],
     ["Seen on bank statement", r.verified_at ? `ticked by ${r.verified_by}, ${fmtDateTime(r.verified_at)}` : ""],
@@ -359,12 +359,12 @@ function linesTable(rows, { showAccount, showBalance }) {
     <tbody>${rows
       .map((r, i) => {
         const needsSlip = !r.document_id && !r.check_id && !r.invoice_id && (r.transfer_id || r.direction === "out");
-        const carried = r.transfer_id && r.direction === "out" && r.carried > 0 ? `RM ${Number(r.carried).toFixed(2)} carried to next bank-in` : "";
+        const carried = r.transfer_id && r.direction === "out" && r.carried > 0 ? `RM ${Number(r.carried).toFixed(2)} not yet banked` : "";
         const sub = [showAccount ? r.account_name : "", r.description, carried].filter(Boolean).join(" · ");
         return `<tr class="clickable" data-line="${i}">
           <td class="nowrap">${shortDate(r.date)}</td>
           <td><strong>${esc(r.category)}</strong><div class="muted small"><span class="m-date">${shortDate(r.date)}${sub ? " · " : ""}</span>${esc(sub)}</div></td>
-          <td class="num ${r.direction === "in" ? "in" : ""}">${r.direction === "in" ? "+" : "−"} ${fmtMoney(r.amount)}</td>
+          <td class="num ${r.transfer_id ? "muted" : r.direction === "in" ? "in" : ""}" ${r.transfer_id ? 'title="Moved between your own accounts: not money in or out"' : ""}>${r.transfer_id ? "⇄" : r.direction === "in" ? "+" : "−"} ${fmtMoney(r.amount)}</td>
           ${showBalance ? `<td class="num">${fmtMoney(r.balance)}</td>` : ""}
           <td>${r.document_id ? "📎" : needsSlip ? badge("No slip", r.transfer_id ? "bad" : "warn") : ""}</td></tr>`;
       })
@@ -414,7 +414,9 @@ registerView("cash", {
       return `<div class="card money-card ${a.balance < 0 ? "neg" : ""}">
         <span class="muted">${a.kind === "cash" ? "💵" : "🏦"} ${esc(a.name)}</span>
         <span class="money-big">${fmtMoney(a.balance)}</span>
-        ${a.kind === "cash" && floatOf(a) ? `<span class="hint">Float ${fmtMoney(floatOf(a))} · ready to bank ${fmtMoney(suggestedBankIn(a, d.bankin_step || 5))}</span>` : ""}
+        ${a.kind === "cash" ? `<div class="split">
+            <div><span class="muted">Float</span><strong>${fmtMoney(Math.min(floatOf(a), Math.max(0, a.balance)))}</strong></div>
+            <div class="not-banked"><span>Not yet banked</span><strong>${fmtMoney(Math.max(0, a.balance - floatOf(a)))}</strong></div></div>` : ""}
         <span class="hint">${esc(checkText)}</span>
         ${can("cash.record") ? `<button class="btn small" data-cash="count" data-account="${a.id}">${a.kind === "cash" ? "Count cash" : "Check balance"}</button>` : ""}</div>`;
     };
@@ -454,7 +456,7 @@ registerView("cashbook", {
     const d = await api(`/cash/ledger?${q}`);
     const one = !!cashState.account;
     const rows = [...d.rows].reverse();
-    main.innerHTML = `<div class="page-head"><h1>History</h1><span class="spacer"></span><button class="btn ghost small" id="cb-csv">⬇ Download Excel</button></div>
+    main.innerHTML = `<div class="page-head"><h1>History</h1><span class="spacer"></span><button class="btn small" data-report="sales">⬇ Cash sales report</button><button class="btn small" data-report="bankins">⬇ Bank-in report</button></div>
       ${bigButtons()}
       <div class="toolbar">
         <div class="chips">${[["", "All"], ...m.accounts.filter((a) => a.active || String(a.id) === cashState.account).map((a) => [String(a.id), a.name])]
@@ -468,10 +470,12 @@ registerView("cashbook", {
     wireMonthPicker(main);
     wireLines(main, rows);
     $$("[data-acc]", main).forEach((b) => b.addEventListener("click", () => ((cashState.account = b.dataset.acc), route())));
-    $("#cb-csv").addEventListener("click", async () => {
-      const blob = await api(`/cash/export.xlsx?${q}`, { blob: true });
-      const acc = m.accounts.find((x) => String(x.id) === cashState.account);
-      downloadFile(`Cash flow ${monthLabel(cashState.month)}${acc ? " - " + acc.name : ""}.xlsx`, blob);
-    });
+    $$("[data-report]", main).forEach((btn) =>
+      btn.addEventListener("click", async () => {
+        const kind = btn.dataset.report;
+        const blob = await api(`/cash/report/${kind}.xlsx?month=${cashState.month}`, { blob: true });
+        downloadFile(`${kind === "sales" ? "Cash sales" : "Bank-ins"} ${monthLabel(cashState.month)}.xlsx`, blob);
+      })
+    );
   },
 });

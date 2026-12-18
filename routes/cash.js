@@ -196,6 +196,135 @@ router.get("/cash/ledger", requirePerm("cash.view"), async (req, res) => {
   res.json(await ledger(pool, { accountId: Number(req.query.account_id) || null, ...rangeOf(req.query) }));
 });
 
+// ---------- monthly reports (Excel) ----------
+
+function monthOf(q) {
+  const m = /^\d{4}-\d{2}$/.test(String(q.month || "")) ? String(q.month) : todayMY().slice(0, 7);
+  const [y, mo] = m.split("-").map(Number);
+  const last = new Date(Date.UTC(y, mo, 0)).toISOString().slice(0, 10);
+  return { month: m, from: `${m}-01`, to: last };
+}
+
+// A plain one-sheet workbook with the company title, a green header row and set column widths.
+async function simpleReport(res, { title, period, file, columns, rows, total }) {
+  const ExcelJS = require("exceljs");
+  const s = await getSettings();
+  const green = "FF29683A";
+  const thin = { style: "thin", color: { argb: "FFD9D9DE" } };
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(title.slice(0, 31), { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
+  ws.columns = columns.map((c) => ({ width: c.width }));
+  const n = columns.length;
+  ws.mergeCells(1, 1, 1, n);
+  ws.getCell(1, 1).value = `${s.company_name || "Cheevit Cheeva"} · ${title}`;
+  ws.getCell(1, 1).font = { bold: true, size: 14, color: { argb: green } };
+  ws.getRow(1).height = 22;
+  ws.mergeCells(2, 1, 2, n);
+  ws.getCell(2, 1).value = `${period}${s.legal_name ? "  ·  " + s.legal_name : ""}`;
+  ws.getCell(2, 1).font = { size: 10, color: { argb: "FF71717A" } };
+  const head = ws.getRow(4);
+  head.values = columns.map((c) => c.label);
+  head.height = 30;
+  head.eachCell((c) => {
+    c.font = { bold: true, color: { argb: "FFFFFFFF" } };
+    c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: green } };
+    c.alignment = { vertical: "middle", horizontal: columns[c.col - 1].align || "left", wrapText: true };
+  });
+  const MONEY = '#,##0.00;[Red]-#,##0.00;"-"';
+  const fmt = (row) =>
+    columns.forEach((c, i) => {
+      const cell = row.getCell(i + 1);
+      if (c.money) cell.numFmt = MONEY;
+      if (c.date) cell.numFmt = "d mmm yyyy (ddd)";
+      cell.alignment = { horizontal: c.align || "left", vertical: "middle" };
+      cell.border = { bottom: thin };
+    });
+  for (const r of rows) {
+    const row = ws.addRow(r.values);
+    fmt(row);
+    if (r.style) r.style(row);
+  }
+  if (total) {
+    const t = ws.addRow(total);
+    fmt(t);
+    t.height = 22;
+    t.eachCell({ includeEmpty: true }, (c) => {
+      c.font = { bold: true, size: 12, color: { argb: green } };
+      c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE7F1EA" } };
+      c.border = { top: { style: "thin", color: { argb: green } }, bottom: { style: "thin", color: { argb: green } } };
+    });
+  }
+  ws.pageSetup = { orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  res.set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+  res.set("Content-Disposition", `attachment; filename="${file}"`);
+  await wb.xlsx.write(res);
+  res.end();
+}
+const monthName = (m) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+const utcDate = (d) => new Date(`${d}T00:00:00Z`);
+
+// Cash sales, day by day for one month: every day of the month, with the month's total at the bottom.
+router.get("/cash/report/sales.xlsx", requirePerm("cash.view"), async (req, res) => {
+  const { month, from, to } = monthOf(req.query);
+  const { rows } = await pool.query(
+    `SELECT e.entry_date AS date, sum(e.amount)::numeric(14,2) AS total
+     FROM cash_entries e JOIN cash_accounts a ON a.id = e.account_id
+     WHERE a.kind = 'cash' AND e.direction = 'in' AND e.transfer_id IS NULL AND e.check_id IS NULL
+       AND e.category = 'Cash sales' AND e.entry_date BETWEEN $1 AND $2
+     GROUP BY 1`,
+    [from, to]
+  );
+  const byDay = Object.fromEntries(rows.map((r) => [r.date, r.total]));
+  const days = [];
+  for (let d = utcDate(from); d <= utcDate(to); d.setUTCDate(d.getUTCDate() + 1)) {
+    const key = d.toISOString().slice(0, 10);
+    days.push({ values: [new Date(d), byDay[key] ?? null] });
+  }
+  const sum = round2(rows.reduce((t, r) => t + r.total, 0));
+  await simpleReport(res, {
+    title: "Cash sales",
+    period: monthName(month),
+    file: `Cash sales ${month}.xlsx`,
+    columns: [{ label: "Date", width: 24, date: true }, { label: "Cash sales (RM)", width: 20, money: true, align: "right" }],
+    rows: days,
+    total: [`Total for ${monthName(month)}`, sum],
+  });
+});
+
+// Bank-ins for one month: amount, slip or not, who banked it, and the cash left to bank next time.
+router.get("/cash/report/bankins.xlsx", requirePerm("cash.view"), async (req, res) => {
+  const { month, from, to } = monthOf(req.query);
+  const { rows } = await pool.query(
+    `SELECT e.entry_date AS date, e.amount, e.document_id, e.created_by, e.carried,
+            (SELECT a2.name FROM cash_entries t JOIN cash_accounts a2 ON a2.id = t.account_id WHERE t.transfer_id = e.transfer_id AND t.id <> e.id LIMIT 1) AS to_name
+     FROM cash_entries e JOIN cash_accounts a ON a.id = e.account_id
+     WHERE a.kind = 'cash' AND e.transfer_id IS NOT NULL AND e.direction = 'out' AND e.entry_date BETWEEN $1 AND $2
+     ORDER BY e.entry_date, e.id`,
+    [from, to]
+  );
+  const total = round2(rows.reduce((t, r) => t + r.amount, 0));
+  const last = rows.length ? rows[rows.length - 1].carried : null;
+  await simpleReport(res, {
+    title: "Bank-ins",
+    period: monthName(month),
+    file: `Bank-ins ${month}.xlsx`,
+    columns: [
+      { label: "Date", width: 22, date: true },
+      { label: "Amount banked (RM)", width: 18, money: true, align: "right" },
+      { label: "Slip", width: 8, align: "center" },
+      { label: "Banked in by", width: 16 },
+      { label: "Balance left to bank next time (RM)", width: 24, money: true, align: "right" },
+    ],
+    rows: rows.map((r) => ({
+      values: [utcDate(r.date), r.amount, r.document_id ? "Yes" : "No", r.created_by || "", r.carried],
+      style: (row) => {
+        row.getCell(3).font = r.document_id ? { color: { argb: "FF15803D" }, bold: true } : { color: { argb: "FFB91C1C" }, bold: true };
+      },
+    })),
+    total: ["Total", total, "", "", last],
+  });
+});
+
 // Excel download: a summary sheet, then one sheet per account with its running balance.
 router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
   const ExcelJS = require("exceljs");
@@ -225,11 +354,11 @@ router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
     ws.getCell(2, 1).font = { size: 10, color: { argb: "FF71717A" } };
     ws.getRow(1).height = 22;
   };
-  const header = (row, firstNum) => {
+  const header = (row, firstNum, count = 4) => {
     row.eachCell((c) => {
       c.font = { bold: true, color: { argb: "FFFFFFFF" } };
       c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: green } };
-      c.alignment = { vertical: "middle", horizontal: c.col >= firstNum && c.col < firstNum + 4 ? "right" : "left", wrapText: true };
+      c.alignment = { vertical: "middle", horizontal: c.col >= firstNum && c.col < firstNum + count ? "right" : "left", wrapText: true };
     });
     row.height = 32;
   };
@@ -240,24 +369,87 @@ router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
       c.border = { top: thin, bottom: thin };
     });
 
-  // Summary
-  const sum = wb.addWorksheet("Summary", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
-  sum.columns = [{ width: 26 }, { width: 12 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }];
-  titleRows(sum, "Cash flow summary", 6);
-  sum.getRow(4).values = ["Account", "Type", "Start balance (RM)", "Money in (RM)", "Money out (RM)", "End balance (RM)"];
-  header(sum.getRow(4), 3);
-  sum.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  // Summary: a plain statement per account (start, + in, − out, = now), then the drawer split into
+  // float and cash not yet banked, then the total money the business has.
+  const sum = wb.addWorksheet("Summary", { views: [{ showGridLines: false }] });
+  sum.columns = [{ width: 46 }, { width: 20 }];
+  titleRows(sum, "Cash flow summary", 2);
+  sum.pageSetup = { orientation: "portrait", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  const pick = (l, f) => round2(l.rows.filter(f).reduce((t, r) => t + r.amount, 0));
+  const line = (label, value, { bold = false, sign = "", fill, color, indent = 0 } = {}) => {
+    const r = sum.addRow([label, value]);
+    r.getCell(1).alignment = { indent };
+    r.getCell(2).numFmt = sign === "-" ? '"− "#,##0.00;"− "#,##0.00;"-"' : sign === "+" ? '"+ "#,##0.00;"− "#,##0.00;"-"' : MONEY;
+    r.getCell(2).alignment = { horizontal: "right" };
+    r.eachCell({ includeEmpty: true }, (c) => {
+      c.font = { name: "Calibri", size: bold ? 12 : 11, bold, color: color ? { argb: color } : undefined };
+      c.border = { bottom: thin };
+      if (fill) c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: fill } };
+    });
+    return r;
+  };
+  const heading = (text) => {
+    sum.addRow([]);
+    const r = sum.addRow([text, "RM"]);
+    header(r, 2);
+    r.height = 22;
+  };
+  let notBanked = 0;
+  let floatTotal = 0;
   for (const { a, l } of books) {
-    const r = sum.addRow([a.name, a.kind === "cash" ? "Cash" : "Bank", l.opening, l.money_in, l.money_out, l.closing]);
-    [3, 4, 5, 6].forEach((c) => (r.getCell(c).numFmt = MONEY));
-    r.eachCell((c) => (c.border = { bottom: thin }));
+    heading(a.kind === "cash" ? `💵 ${a.name}` : `🏦 ${a.name}`);
+    line(`Balance on ${nice(from)}`, l.opening, { indent: 1 });
+    if (a.kind === "cash") {
+      line("Sales & other money in", pick(l, (r) => r.direction === "in" && !r.transfer_id), { sign: "+", indent: 1 });
+      line("Spent from the drawer", pick(l, (r) => r.direction === "out" && !r.transfer_id), { sign: "-", indent: 1 });
+      line("Banked in", pick(l, (r) => r.direction === "out" && r.transfer_id), { sign: "-", indent: 1 });
+      line(`Cash in the drawer on ${nice(to)}`, l.closing, { bold: true, fill: "FFF4F4F5" });
+      const fl = Math.min(Number(a.float_amount || 0), Math.max(0, l.closing));
+      const nb = round2(l.closing - fl);
+      floatTotal += fl;
+      notBanked += nb;
+      line("of which float (stays in the drawer)", fl, { indent: 2, color: "FF52525B" });
+      line("of which NOT YET BANKED", nb, { indent: 2, bold: true, color: "FFB45309", fill: "FFFFF7ED" });
+    } else {
+      line("Banked in from the drawer", pick(l, (r) => r.direction === "in" && r.transfer_id), { sign: "+", indent: 1 });
+      line("Other money in (card, QR, delivery apps…)", pick(l, (r) => r.direction === "in" && !r.transfer_id), { sign: "+", indent: 1 });
+      line("Paid out from the bank", pick(l, (r) => r.direction === "out"), { sign: "-", indent: 1 });
+      line(`Bank balance on ${nice(to)}`, l.closing, { bold: true, fill: "FFF4F4F5" });
+    }
   }
-  const tot = sum.addRow(["Total", "", ...["opening", "money_in", "money_out", "closing"].map((k) => round2(books.reduce((t, b) => t + (b.l[k] || 0), 0)))]);
-  [3, 4, 5, 6].forEach((c) => (tot.getCell(c).numFmt = MONEY));
-  boldRow(tot);
+  const cashTotal = round2(books.filter((b) => b.a.kind === "cash").reduce((t, b) => t + b.l.closing, 0));
+  const bankTotal = round2(books.filter((b) => b.a.kind === "bank").reduce((t, b) => t + b.l.closing, 0));
+  heading(`All money on ${nice(to)}`);
+  line("In the bank", bankTotal, { indent: 1 });
+  line("Float in the drawer", round2(floatTotal), { indent: 1 });
+  line("Cash not yet banked", round2(notBanked), { indent: 1, bold: true, color: "FFB45309" });
+  line("Total", round2(cashTotal + bankTotal), { bold: true, fill: "FFE7F1EA", color: green });
+
+  // Bank-ins: what was banked, what was left for next time, and whether the slip is there.
+  const bankIns = books.filter((b) => b.a.kind === "cash").flatMap((b) => b.l.rows.filter((r) => r.transfer_id && r.direction === "out").map((r) => ({ ...r, from: b.a.name })));
+  if (bankIns.length) {
+    const ws = wb.addWorksheet("Bank-ins", { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
+    ws.columns = [{ width: 14 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 22 }, { width: 10 }, { width: 14 }];
+    titleRows(ws, "Bank-ins", 7);
+    ws.getRow(4).values = ["Date", "From", "To", "Banked in (RM)", "Not yet banked after (RM)", "Slip", "Entered by"];
+    header(ws.getRow(4), 4, 2);
+    for (const r of bankIns) {
+      const row = ws.addRow([asDate(r.date), r.from, r.other_account || "", r.amount, r.carried, r.document_id ? "Yes" : "No", r.created_by || ""]);
+      row.getCell(1).numFmt = "d mmm yyyy";
+      row.getCell(1).alignment = { horizontal: "left" };
+      [4, 5].forEach((c) => (row.getCell(c).numFmt = MONEY));
+      row.getCell(6).alignment = { horizontal: "center" };
+      if (!r.document_id) row.getCell(6).font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFB91C1C" } };
+      row.eachCell({ includeEmpty: true }, (c) => (c.border = { bottom: thin }));
+    }
+    const t = ws.addRow(["", "Total banked", "", round2(bankIns.reduce((x, r) => x + r.amount, 0))]);
+    t.getCell(4).numFmt = MONEY;
+    boldRow(t);
+    ws.pageSetup = { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 };
+  }
 
   // One sheet per account
-  const used = new Set(["summary"]);
+  const used = new Set(["summary", "bank-ins"]);
   for (const { a, l } of books) {
     let name = a.name.replace(/[\\/?*\[\]:]/g, " ").slice(0, 28) || "Account";
     while (used.has(name.toLowerCase())) name += "_";
@@ -265,7 +457,7 @@ router.get("/cash/export.xlsx", requirePerm("cash.view"), async (req, res) => {
     const ws = wb.addWorksheet(name, { views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
     ws.columns = [{ width: 14 }, { width: 24 }, { width: 44 }, { width: 14 }, { width: 16 }, { width: 16 }, { width: 16 }, { width: 18 }, { width: 8 }, { width: 14 }];
     titleRows(ws, `${a.name} (${a.kind === "cash" ? "cash" : "bank"})`, 10);
-    ws.getRow(4).values = ["Date", "Type", "Note", "Reference", "Money in (RM)", "Money out (RM)", "Balance (RM)", "Carried to next bank-in (RM)", "Slip", "Entered by"];
+    ws.getRow(4).values = ["Date", "Type", "Note", "Reference", "Money in (RM)", "Money out (RM)", "Balance (RM)", "Not yet banked after (RM)", "Slip", "Entered by"];
     header(ws.getRow(4), 5);
     const open = ws.addRow([asDate(from), "Start balance", "", "", null, null, l.opening]);
     open.getCell(1).numFmt = "d mmm yyyy";
