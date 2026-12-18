@@ -98,6 +98,9 @@ const EDITABLE = {
   grn_price_variance_pct: (v) => Math.max(0, Number(v) || 0),
   invoice_price_variance_pct: (v) => Math.max(0, Number(v) || 0),
   expense_categories: (v) => (Array.isArray(v) ? v.map(text).filter(Boolean) : undefined),
+  cash_in_categories: (v) => (Array.isArray(v) ? v.map(text).filter(Boolean) : undefined),
+  cash_out_categories: (v) => (Array.isArray(v) ? v.map(text).filter(Boolean) : undefined),
+  cash_hold_limit: (v) => Math.max(0, Number(v) || 0),
   departments: (v) => (Array.isArray(v) ? v.map(text).filter(Boolean) : undefined),
   company_address: (v) => text(v),
   employer_epf_no: (v) => text(v),
@@ -169,7 +172,7 @@ router.get("/dashboard", requirePerm("dashboard.view"), async (req, res) => {
   const one = async (sql, params = []) => (await pool.query(sql, params)).rows[0];
   const many = async (sql, params = []) => (await pool.query(sql, params)).rows;
   // All dashboard numbers are fetched at the same time, not one after another.
-  const [stock, waste, topWaste, inv, byCat, counts, purchasing, ops, monthly] = await Promise.all([
+  const [stock, waste, topWaste, inv, byCat, counts, purchasing, ops, monthly, cash] = await Promise.all([
     one(
     `SELECT COALESCE(sum(qty * avg_cost), 0)::numeric(14,2) AS stock_value,
             count(*) FILTER (WHERE qty = 0)::int AS out_of_stock,
@@ -232,8 +235,9 @@ router.get("/dashboard", requirePerm("dashboard.view"), async (req, res) => {
      ORDER BY m`,
     [WASTE_REASONS]
   ),
+    require("./cash").cashAlerts(),
   ]);
-  res.json({ ...stock, ...waste, ...inv, ...counts, ...purchasing, ...ops, top_waste: topWaste, expenses_by_category: byCat, monthly, expiry_warning_days: EXPIRY_WARNING_DAYS });
+  res.json({ ...cash, ...stock, ...waste, ...inv, ...counts, ...purchasing, ...ops, top_waste: topWaste, expenses_by_category: byCat, monthly, expiry_warning_days: EXPIRY_WARNING_DAYS });
 });
 
 // ---------- reports ----------

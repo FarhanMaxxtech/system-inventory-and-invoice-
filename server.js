@@ -24,7 +24,7 @@ const app = express();
 app.use(cors());
 // Send pages and data zipped: about a fifth of the size, so they arrive faster on phones and slow Wi-Fi.
 app.use(compression());
-const RAW_UPLOADS = ["/api/documents", "/api/hr-files", "/api/ops-files"];
+const RAW_UPLOADS = ["/api/documents", "/api/hr-files", "/api/ops-files", "/api/cash-files"];
 app.use((req, res, next) => (RAW_UPLOADS.includes(req.path) && req.method === "POST" ? next() : express.json({ limit: "5mb" })(req, res, next)));
 
 // The browser keeps the app's scripts, styles and logo instead of asking the server for each one on every visit.
@@ -166,6 +166,7 @@ app.use("/api", require("./routes/payroll"));
 app.use("/api", require("./routes/ops"));
 app.use("/api", require("./routes/loyalty"));
 app.use("/api", require("./routes/eotm"));
+app.use("/api", require("./routes/cash"));
 app.use("/api", require("./routes/admin"));
 
 // ---------- fallbacks ----------

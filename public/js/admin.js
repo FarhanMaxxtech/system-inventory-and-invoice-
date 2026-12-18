@@ -3,9 +3,9 @@
 
 const ROLE_HELP = {
   admin: "Everything, including users, settings and the audit log.",
-  manager: "Stock, counts approval, purchase orders and deliveries approval, invoices approval, suppliers, reports.",
+  manager: "Stock, counts approval, purchase orders and deliveries approval, invoices approval, suppliers, cash flow entries, reports.",
   storekeeper: "Stock in/out, items, counts, suppliers, purchase orders, receiving deliveries, invoice entry.",
-  finance: "Invoices, approvals, payments, suppliers (incl. bank), reports.",
+  finance: "Invoices, approvals, payments, suppliers (incl. bank), cash flow (incl. ticking against the bank statement), reports.",
   hr: "Stock in/out for now. Staff & payroll screens come in a later stage.",
   cashier: "Stock in/out only.",
   kitchen: "Stock in/out and wastage only. No costs or finance.",
@@ -116,6 +116,7 @@ const SETTINGS_SECTIONS = [
   ["staff", "Staff & payroll"],
   ["eotm", "Employee of the Month"],
   ["customers", "Customer loyalty"],
+  ["cash", "Cash flow"],
   ["lists", "Lists"],
 ];
 const settingsTab = { tab: "general" };
@@ -193,6 +194,12 @@ registerView("settings", {
           <h3>Tiers</h3>
           <p class="hint">A member reaches a tier once they have earned this many points in total.</p>
           ${tierEditor(s.loyalty_tiers || [])}`)}
+        ${section("cash", "Cash flow", "When to warn about cash, and the choices for money in and money out.", `
+          ${setField("Most cash to keep on hand", numIn("cash_hold_limit", s.cash_hold_limit ?? 2000, { prefix: "RM" }), "Cash above this (in all cash accounts together) is flagged so it gets banked in. 0 turns the warning off.")}
+          <div class="grid2">
+            <div><h3>Money in from</h3>${listEditor("cash_in_categories", s.cash_in_categories || [], "e.g. Cash sales")}</div>
+            <div><h3>Money out for</h3>${listEditor("cash_out_categories", s.cash_out_categories || [], "e.g. Petty cash expense")}</div>
+          </div>`)}
         ${section("lists", "Lists", "The choices shown in drop-down menus around the app.", `
           <div class="grid2">
             <div><h3>Expense categories</h3><p class="hint">Used when entering invoices and expenses.</p>${listEditor("expense_categories", s.expense_categories || [], "e.g. Utilities")}</div>
@@ -247,6 +254,9 @@ registerView("settings", {
             late_grace_mins: f.late_grace_mins.value,
             expense_categories: listValues("expense_categories"),
             departments: listValues("departments"),
+            cash_hold_limit: f.cash_hold_limit.value,
+            cash_in_categories: listValues("cash_in_categories"),
+            cash_out_categories: listValues("cash_out_categories"),
             eotm_weights: Object.fromEntries(["attendance", "service", "teamwork", "quality", "productivity", "initiative", "manager"].map((k) => [k, f[`w_${k}`].value])),
             eotm_min_service_days: f.eotm_min_service_days.value,
             loyalty_points_per_rm: f.loyalty_points_per_rm.value,

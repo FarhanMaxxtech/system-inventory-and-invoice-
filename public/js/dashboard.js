@@ -47,6 +47,8 @@ registerView("dashboard", {
         ${tile(d.service_due, `Equipment service due (${d.broken} broken)`, "#/ops/equipment", d.broken ? "bad" : d.service_due ? "warn" : "")}
         ${tile(d.open_incidents, "Open incidents", "#/ops/incidents", d.open_incidents ? "warn" : "")}
         ${tile(d.open_complaints, "Open customer complaints", "#/customers/feedback", d.open_complaints ? "bad" : "")}
+        ${d.cash_accounts ? tile(fmtMoney(d.cash_on_hand, 0), `Cash on hand (limit ${fmtMoney(d.cash_hold_limit, 0)})`, "#/cash", d.cash_over_limit ? "bad" : "") : ""}
+        ${tile(d.bankins_no_proof, "Bank-ins without proof", "#/cash", d.bankins_no_proof ? "bad" : "")}
         ${tile(d.missing_clockouts, "Missing clock-outs", "#/staff/attendance", d.missing_clockouts ? "warn" : "")}`)}
       <h2 class="section">This month</h2>
       <div class="summary">
