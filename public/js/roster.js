@@ -21,6 +21,13 @@ const shiftLength = (s) => {
   return mins / 60;
 };
 const shiftOt = (s) => Math.max(0, shiftLength(s) - NORMAL_SHIFT_HOURS);
+// Day marks instead of a shift (Goda, 2026-12-18): MC and UPL red, AL green, OFF-DAY bold black.
+const DAY_MARKS = {
+  OFF: { label: "OFF-DAY", cls: "mark-off", fg: "#18181b", bg: "#f4f4f5" },
+  AL: { label: "AL", cls: "mark-al", fg: "#15803d", bg: "#dcfce7" },
+  MC: { label: "MC", cls: "mark-red", fg: "#b91c1c", bg: "#fee2e2" },
+  UPL: { label: "UPL", cls: "mark-red", fg: "#b91c1c", bg: "#fee2e2" },
+};
 
 // ---------- roster sheet: one clean picture of the week, used for Print and Save as picture ----------
 
@@ -33,7 +40,7 @@ const loadImg = (src) =>
   });
 
 // Draws the whole week on a canvas: logo, company name, week, every day, totals and OT.
-async function drawRosterSheet({ start, days, employees, shifts, leave, hol }) {
+async function drawRosterSheet({ start, days, employees, shifts, leave, hol, marks = [] }) {
   const W = 1600, PAD = 48, SCALE = 2;
   const staffW = 230, hoursW = 140, dayW = (W - PAD * 2 - staffW - hoursW) / 7;
   const font = (w, px) => `${w} ${px}px Inter, "Segoe UI", system-ui, -apple-system, Arial, sans-serif`;
@@ -44,9 +51,10 @@ async function drawRosterSheet({ start, days, employees, shifts, leave, hol }) {
     const cells = days.map((d) => ({
       shifts: shifts.filter((s) => s.employee_id === e.id && s.day === d.date),
       leave: leave.filter((l) => l.employee_id === e.id && l.start_date <= d.date && l.end_date >= d.date),
+      mark: marks.find((m) => m.employee_id === e.id && m.day === d.date),
     }));
     const mine = shifts.filter((s) => s.employee_id === e.id);
-    const tall = Math.max(1, ...cells.map((c) => c.shifts.length * (chipH + gap) + c.leave.length * (leaveH + gap)));
+    const tall = Math.max(1, ...cells.map((c) => c.shifts.length * (chipH + gap) + (c.leave.length + (c.mark ? 1 : 0)) * (leaveH + gap)));
     return { e, cells, h: Math.max(64, tall + cellPad * 2 - gap), total: mine.reduce((a, s) => a + shiftLength(s), 0), ot: mine.reduce((a, s) => a + shiftOt(s), 0) };
   });
 
@@ -134,6 +142,12 @@ async function drawRosterSheet({ start, days, employees, shifts, leave, hol }) {
         text(fit(`${l.type}${l.status === "pending" ? " (asked)" : ""}`, font(600, 13), cw - 16), cx + 9, cy + 20, font(600, 13), C.ot);
         cy += leaveH + gap;
       });
+      if (c.mark) {
+        const m = DAY_MARKS[c.mark.kind] || { label: c.mark.kind, fg: C.text, bg: C.head };
+        round(cx, cy, cw, leaveH + 6, 7, m.bg);
+        text(m.label, cx + cw / 2, cy + 24, font(800, 16), m.fg, "center");
+        cy += leaveH + 6 + gap;
+      }
       c.shifts.forEach((s) => {
         round(cx, cy, cw, chipH, 8, C.chip);
         text(`${s.start_time}–${s.end_time}`, cx + 9, cy + 23, font(700, 16));
@@ -219,10 +233,14 @@ registerView("roster", {
     const edit = can("roster.edit");
     const days = DOW.map((d, i) => ({ dow: d, date: addDays(start, i) }));
     const hol = Object.fromEntries(data.holidays.map((h) => [h.day, h.name]));
+    const marks = data.marks || [];
+    const markOf = (empId, day) => marks.find((m) => m.employee_id === empId && m.day === day);
     const cell = (emp, day) => {
       const shifts = data.shifts.filter((s) => s.employee_id === emp.id && s.day === day);
       const leave = data.leave.filter((l) => l.employee_id === emp.id && l.start_date <= day && l.end_date >= day);
+      const mark = markOf(emp.id, day);
       return `<td class="${edit ? "cell" : ""}" data-emp="${emp.id}" data-day="${day}">
+        ${mark ? `<span class="mark-chip ${DAY_MARKS[mark.kind]?.cls || ""}">${esc(DAY_MARKS[mark.kind]?.label || mark.kind)}</span>` : ""}
         ${leave.map((l) => `<span class="leave-chip">${esc(l.type)}${l.status === "pending" ? " (asked)" : ""}</span>`).join("")}
         ${shifts.map((s) => `<span class="shift-chip" data-shift="${s.id}">${s.start_time}–${s.end_time}<br><small>${fmtNum(shiftLength(s))}h${shiftOt(s) > 0 ? ` · <span class="ot">${fmtNum(shiftOt(s))}h OT</span>` : ""}</small>${s.role ? `<br><small>${esc(s.role)}</small>` : ""}</span>`).join("")}</td>`;
     };
@@ -238,7 +256,7 @@ registerView("roster", {
         ${edit ? `<button class="btn" id="copy-week">Copy last week into this week</button>` : ""}
         <button class="btn ghost" id="roster-print">Print</button>
         <button class="btn ghost" id="roster-save">Save as picture</button></div>
-      <p class="muted">Week of ${fmtDate(start)}. A normal shift is ${NORMAL_SHIFT_HOURS} hours including break; time beyond that shows as OT.${edit ? " Click a box to add a shift, or a shift to change it." : ""}</p>
+      <p class="muted">Week of ${fmtDate(start)}. A normal shift is ${NORMAL_SHIFT_HOURS} hours including break; time beyond that shows as OT.${edit ? " Click a box to add a shift or mark OFF-DAY, AL, MC or UPL; click a shift to change it." : ""}</p>
       <div class="table-wrap"><table class="roster"><thead><tr><th>Staff</th>
         ${days.map((d) => `<th class="${hol[d.date] ? "ph" : ""}">${d.dow} ${fmtDate(d.date).replace(/,? \d{4}$/, "")}${hol[d.date] ? `<br><small>${esc(hol[d.date])}</small>` : ""}</th>`).join("")}
         <th class="num">Hours</th></tr></thead>
@@ -246,7 +264,7 @@ registerView("roster", {
         ${days.map((d) => cell(e, d.date)).join("")}
         ${hoursCell(data.shifts.filter((s) => s.employee_id === e.id))}</tr>`).join("")
         : `<tr><td colspan="9" class="empty">Add staff on the Staff page first.</td></tr>`}</tbody></table></div>`;
-    const sheet = () => drawRosterSheet({ start, days, employees: data.employees, shifts: data.shifts, leave: data.leave, hol });
+    const sheet = () => drawRosterSheet({ start, days, employees: data.employees, shifts: data.shifts, leave: data.leave, hol, marks });
     $("#roster-print").addEventListener("click", async () => printRosterSheet(await sheet(), `Roster ${start}`));
     $("#roster-save").addEventListener("click", async () => saveRosterSheet(await sheet(), `roster-${start}.png`));
     if (!edit) return;
@@ -255,27 +273,51 @@ registerView("roster", {
       return e ? e.preferred_name || e.full_name : "";
     };
     const shiftDialog = (s, empId, day) => {
+      const who = s ? s.employee_id : empId;
+      const when = s ? s.day : day;
+      const mark = markOf(who, when);
+      const current = mark && !s ? mark.kind : "SHIFT";
       openDialog({
-        title: `${empName(s ? s.employee_id : empId)}, ${fmtDate(s ? s.day : day)}`,
-        body: `<div class="row"><label>Start <input type="time" name="start_time" required value="${s?.start_time || "09:00"}" /></label>
+        title: `${empName(who)}, ${fmtDate(when)}`,
+        body: `<div class="day-type">${[["SHIFT", "Shift"], ...Object.entries(DAY_MARKS).map(([k, m]) => [k, m.label])].map(([k, label]) =>
+            `<label class="${k === "SHIFT" ? "" : DAY_MARKS[k].cls}"><input type="radio" name="day_type" value="${k}" ${k === current ? "checked" : ""} /><span>${label}</span></label>`).join("")}</div>
+          <div class="shift-fields"><div class="row"><label>Start <input type="time" name="start_time" required value="${s?.start_time || "09:00"}" /></label>
             <label>End <input type="time" name="end_time" required value="${s?.end_time || "18:00"}" /></label>
             <label>Break (minutes) <input type="number" name="break_mins" min="0" value="${s?.break_mins ?? 60}" /></label></div>
           <div class="extra-hours"><span class="muted">Add extra hours:</span>
             ${[30, 60, 120, 180].map((m) => `<button type="button" class="btn ghost" data-add="${m}">+${m < 60 ? `${m} min` : `${m / 60}h`}</button>`).join("")}
             <strong id="shift-len"></strong></div>
           <div class="row"><label>Role / station <input name="role" value="${esc(s?.role || "")}" placeholder="e.g. Bar, Kitchen, Cashier" /></label>
-            <label>Note <input name="note" value="${esc(s?.note || "")}" /></label></div>`,
+            <label>Note <input name="note" value="${esc(s?.note || "")}" /></label></div></div>
+          <p class="muted mark-hint">Saving a mark replaces any shift on this day.</p>`,
         actions: s ? [{ label: "Delete shift", cls: "danger", onClick: async () => {
           await api(`/shifts/${s.id}`, { method: "DELETE" });
           route();
+        } }] : mark ? [{ label: "Clear day", cls: "danger", onClick: async () => {
+          await api(`/roster-marks?employee_id=${who}&day=${when}`, { method: "DELETE" });
+          route();
         } }] : [],
         onSubmit: async (f) => {
-          const body = { employee_id: s ? s.employee_id : empId, day: s ? s.day : day, start_time: f.start_time.value, end_time: f.end_time.value, break_mins: f.break_mins.value, role: f.role.value, note: f.note.value };
+          const kind = f.day_type.value;
+          if (kind !== "SHIFT") {
+            await api("/roster-marks", { method: "PUT", body: { employee_id: who, day: when, kind } });
+            return route();
+          }
+          const body = { employee_id: who, day: when, start_time: f.start_time.value, end_time: f.end_time.value, break_mins: f.break_mins.value, role: f.role.value, note: f.note.value };
           await api(s ? `/shifts/${s.id}` : "/shifts", { method: s ? "PUT" : "POST", body });
           route();
         },
       });
       wireExtraHours();
+      const f = $("#shift-len").closest("form");
+      const sync = () => {
+        const isShift = f.day_type.value === "SHIFT";
+        $(".shift-fields", f).hidden = !isShift;
+        $(".mark-hint", f).hidden = isShift;
+        f.start_time.required = f.end_time.required = isShift;
+      };
+      f.querySelectorAll("[name=day_type]").forEach((r) => r.addEventListener("change", sync));
+      sync();
     };
     // A manager can stretch a shift at the last minute: the buttons push the end time later,
     // and the line beside them shows the new length and any OT.
