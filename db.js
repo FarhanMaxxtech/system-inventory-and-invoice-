@@ -80,6 +80,8 @@ async function migrate({ log = console.log } = {}) {
         throw new Error(`Migration ${file} failed: ${err.message}`);
       }
     }
+    // Keep Supabase's public data API shut, including for tables added by the files above.
+    await require("./lib/security").lockPublicApi(client);
   } finally {
     await client.query("SELECT pg_advisory_unlock(727274)").catch(() => {});
     client.release();

@@ -16,6 +16,10 @@ const state = {
 // Instant feedback on buttons: while a request started by a button click is running, that button
 // shows a spinner and can't be pressed again. busy(btn, fn) does the same for a whole multi-step action.
 let lastButton = null, lastButtonAt = 0;
+// Print buttons use data-print instead of an inline onclick, which the page's security policy blocks.
+document.addEventListener("click", (e) => {
+  if (e.target.closest?.("[data-print]")) window.print();
+});
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("button");
   if (b) (lastButton = b), (lastButtonAt = Date.now());
@@ -386,10 +390,12 @@ $("#change-password").addEventListener("click", () =>
   openDialog({
     title: "Change password",
     body: `<label>Current password <input name="currentPassword" type="password" autocomplete="current-password" required /></label>
-           <label>New password <input name="newPassword" type="password" minlength="6" autocomplete="new-password" required /></label>`,
+           <label>New password <input name="newPassword" type="password" minlength="8" autocomplete="new-password" required /></label>`,
     onSubmit: async (form) => {
-      await api("/auth/password", { method: "POST", body: { currentPassword: form.currentPassword.value, newPassword: form.newPassword.value } });
-      toast("Password changed");
+      const out = await api("/auth/password", { method: "POST", body: { currentPassword: form.currentPassword.value, newPassword: form.newPassword.value } });
+      // The server signs out every other device; this one gets a fresh login.
+      if (out?.token) localStorage.setItem("ccrow.token", (state.token = out.token));
+      toast("Password changed. Other devices have been signed out.");
     },
   })
 );

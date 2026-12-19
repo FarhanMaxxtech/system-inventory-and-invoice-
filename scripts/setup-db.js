@@ -27,7 +27,7 @@ async function main() {
   const username = (process.env.ADMIN_USERNAME || "").trim().toLowerCase();
   const password = process.env.ADMIN_PASSWORD || "";
   if (username && password) {
-    if (password.length < 6) throw new Error("ADMIN_PASSWORD must be at least 6 characters");
+    if (password.length < 8) throw new Error("ADMIN_PASSWORD must be at least 8 characters");
     await pool.query(
       `INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'admin')
        ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = 'admin'`,

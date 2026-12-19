@@ -176,6 +176,14 @@ All endpoints except `/api/health` and `/api/auth/login` need an `Authorization:
 | `POST /api/import` | admin | Import a backup |
 | `GET/POST /api/users`, `DELETE /api/users/:id` | admin | Manage users |
 
+## Security
+
+- Logins: passwords are stored as bcrypt hashes and must be 8+ characters. After 8 wrong passwords for one username (or 40 from one network) in 15 minutes, logins from there wait 15 minutes. Changing or resetting a password signs that person out on every other device.
+- Every API address except the health check, login and company name needs a valid login, and each one checks the person's role.
+- The page may only run this app's own scripts (Content-Security-Policy), can't be shown inside another site's frame, and no other website can call the API.
+- Supabase's own public data API is switched off for this app's tables: on every start the server turns on row level security for all tables in `public` and removes the `anon` / `authenticated` roles' rights. The app talks to Postgres directly, so it is not affected.
+- Keep `.env` out of Git (it is in `.gitignore`). If `DATABASE_URL`, `JWT_SECRET` or a Supabase key was ever shared, change it: a new `JWT_SECRET` on Render signs everyone out once; a new database password goes into Supabase and Render's `DATABASE_URL`.
+
 ## Deploying
 
 Any Node host works (Render, Railway, Fly.io, a VPS). Set the same environment variables as in
