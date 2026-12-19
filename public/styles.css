@@ -644,11 +644,8 @@ td.num { white-space: nowrap; }
 .login-btn:hover .arrow { transform: translateX(4px); }
 .login-btn.busy::after { border-color: #fff #fff #fff transparent; }
 @media (max-width: 520px) {
-  .login-deco .s-kid { width: 92px; top: 1.5%; left: 3%; }
-  .login-deco .s-smile { width: 58px; top: 3%; right: 6%; }
-  .login-deco .s-squirrel { width: 64px; bottom: 2%; left: 8%; }
   .login-deco .s-clovers { width: 60px; bottom: 3%; right: 8%; }
-  .login-deco .s-bowl, .login-deco .s-squiggle { display: none; }
+  .login-deco .s-kid, .login-deco .s-smile, .login-deco .s-squirrel, .login-deco .s-bowl, .login-deco .s-squiggle { display: none; }
   .login-card { padding: 28px 22px 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
