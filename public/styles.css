@@ -674,3 +674,10 @@ td.num { white-space: nowrap; }
 .login-card .login-sub { font-size: .9rem; }
 .login-card label { font-size: .86rem; }
 .login-card .field input { font-size: .98rem; }
+
+/* Cafe website fonts across the whole app: Caramella for text, Mitr for headings, menu, tabs, buttons and big numbers */
+body, input, select, textarea, button { font-family: "Caramella", system-ui, sans-serif; }
+h1, h2, h3, .group-title, .nav a, .tabs a, .btn, .chip, .tile .value, th, dialog h2, dialog h3, .legal-name {
+  font-family: "Mitr", system-ui, sans-serif; font-weight: 500; letter-spacing: 0; }
+.group-title, h2.section, .tile .value { font-weight: 600; }
+td.num, .num { font-family: "Mitr", system-ui, sans-serif; font-weight: 500; font-size: .92em; }
