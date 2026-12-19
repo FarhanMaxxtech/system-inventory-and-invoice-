@@ -11,17 +11,29 @@
 <body>
   <!-- Login -->
   <section id="login-view" class="login" hidden>
+    <div class="login-deco" aria-hidden="true">
+      <img class="sticker s-squiggle" src="stickers/squiggle.png" alt="" />
+      <img class="sticker s-clovers" src="stickers/clovers.png" alt="" />
+    </div>
     <form id="login-form" class="card login-card">
       <div class="login-brand">
         <img class="brand-logo big" src="logo.png" alt="Cheevit Cheeva" />
         <h1 class="company-name sr-only">Cheevit Cheeva</h1>
         <span class="legal-name muted">Forsee Joy Sdn Bhd</span>
       </div>
-      <p class="muted login-sub">Sign in to continue</p>
-      <label>Username <input name="username" autocomplete="username" autocapitalize="none" required /></label>
-      <label>Password <input name="password" type="password" autocomplete="current-password" required /></label>
+      <div class="login-hello">
+        <h2 id="login-greet">Welcome back <span class="wave">👋</span></h2>
+        <p class="muted login-sub">Sign in to keep the sweet things running.</p>
+      </div>
+      <label>Username
+        <span class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
+        <input name="username" autocomplete="username" autocapitalize="none" required placeholder="Your username" /></span></label>
+      <label>Password
+        <span class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        <input name="password" type="password" autocomplete="current-password" required placeholder="Your password" />
+        <button type="button" class="pw-toggle" aria-label="Show password">Show</button></span></label>
       <p id="login-error" class="error" hidden></p>
-      <button type="submit" class="btn primary">Sign in</button>
+      <button type="submit" class="btn primary login-btn">Sign in <span class="arrow" aria-hidden="true">→</span></button>
     </form>
   </section>
 

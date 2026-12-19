@@ -596,3 +596,54 @@ td.num { white-space: nowrap; }
 .money-card .split strong { font-size: 1.05rem; }
 .money-card .split .not-banked { background: #fff7ed; color: #b45309; }
 .money-card .split .not-banked span { font-weight: 600; font-size: .85rem; }
+
+/* Login: warm off-white page (#f5f2ee, same as cheevitcheevacafe.com), cafe stickers from cheevitcheevacafe.com and a friendly greeting */
+.login { position: relative; overflow: hidden; background: #f5f2ee; --mango: #f2a93b; --blush: #f4b6c2; }
+.login-deco { position: absolute; inset: 0; pointer-events: none; }
+.login-deco .sticker { position: absolute; height: auto; user-select: none; -webkit-user-drag: none;
+  filter: drop-shadow(0 10px 14px rgba(16,24,40,.12)); rotate: var(--r, 0deg); animation: bob 6s ease-in-out infinite; }
+.login-deco .s-clovers { width: 92px; bottom: 12%; right: 20%; --r: 14deg; animation-delay: -3s; filter: none; opacity: .85; }
+.login-deco .s-squiggle { width: 340px; top: 38%; left: 2%; --r: -8deg; opacity: .55; filter: none; animation: none; }
+@keyframes bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -12px; } }
+
+.login-card {
+  position: relative; z-index: 1; max-width: 390px; padding: 34px 30px 26px; gap: 14px; border: 1px solid #eef0ec; border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 24px 60px -12px rgba(41,104,58,.18);
+  animation: rise .6s cubic-bezier(.2,.8,.2,1) both;
+}
+.login-card::before { content: ""; position: absolute; left: 28px; right: 28px; top: 0; height: 4px; border-radius: 0 0 6px 6px; background: linear-gradient(90deg, var(--brand), var(--mango), var(--blush)); }
+@keyframes rise { from { opacity: 0; transform: translateY(18px) scale(.98); } }
+.login-brand { margin-bottom: 0; gap: 6px; }
+.login-brand .brand-logo.big { width: 190px; transition: transform .4s cubic-bezier(.2,.8,.2,1); }
+.login-brand .brand-logo.big:hover { transform: rotate(-3deg) scale(1.04); }
+.login-brand .legal-name { font-size: .72rem; letter-spacing: .14em; text-transform: uppercase; font-weight: 600; color: #9a9aa2; }
+.login-hello { text-align: center; margin: 4px 0 2px; }
+.login-hello h2 { margin: 0 0 4px; font-size: 1.4rem; letter-spacing: -.02em; color: var(--brand); }
+.login-hello .wave { display: inline-block; transform-origin: 70% 70%; animation: wave 2.4s ease-in-out 1s 2; }
+@keyframes wave { 0%, 60%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(16deg); } 20%, 40% { transform: rotate(-8deg); } }
+.login-card .login-sub { font-size: .92rem; }
+.login-card label { font-weight: 500; font-size: .85rem; }
+.login-card .field { position: relative; display: block; }
+.login-card .field > svg { position: absolute; left: 13px; top: 50%; width: 18px; height: 18px; translate: 0 -50%; fill: none; stroke: #a1a1aa; stroke-width: 1.8; stroke-linecap: round; transition: stroke .2s; pointer-events: none; }
+.login-card .field input { width: 100%; padding: 12px 14px 12px 40px; border-radius: 12px; background: #fafaf9; border: 1px solid #e7e7e4; transition: border-color .2s, box-shadow .2s, background .2s; }
+.login-card .field input[name=password] { padding-right: 64px; }
+.login-card .field input:focus { outline: none; background: #fff; border-color: var(--brand); box-shadow: 0 0 0 4px rgba(41,104,58,.12); }
+.login-card .field:focus-within > svg { stroke: var(--brand); }
+.login-card .pw-toggle { position: absolute; right: 8px; top: 50%; translate: 0 -50%; border: 0; background: none; color: var(--brand); font-size: .8rem; font-weight: 600; padding: 6px 8px; border-radius: 8px; cursor: pointer; }
+.login-card .pw-toggle:hover { background: rgba(41,104,58,.08); }
+.btn.primary.login-btn { margin-top: 6px; padding: 13px; border-radius: 12px; font-size: 1rem; font-weight: 600; background: var(--brand); border-color: var(--brand); color: #fff;
+  box-shadow: 0 8px 20px -6px rgba(41,104,58,.5); transition: transform .15s, box-shadow .2s, background .2s; }
+.btn.primary.login-btn:hover { background: #22582f; transform: translateY(-1px); box-shadow: 0 12px 24px -8px rgba(41,104,58,.6); }
+.login-btn:active { transform: translateY(1px); }
+.login-btn .arrow { display: inline-block; margin-left: 6px; transition: transform .2s; }
+.login-btn:hover .arrow { transform: translateX(4px); }
+.login-btn.busy::after { border-color: #fff #fff #fff transparent; }
+@media (max-width: 520px) {
+  .login-deco .s-clovers { width: 60px; bottom: 3%; right: 8%; }
+  .login-deco .s-squiggle { display: none; }
+  .login-card { padding: 28px 22px 22px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-deco .sticker, .login-card, .login-hello .wave { animation: none; }
+}
