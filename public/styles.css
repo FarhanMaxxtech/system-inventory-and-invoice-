@@ -643,8 +643,6 @@ td.num { white-space: nowrap; }
 .login-btn .arrow { display: inline-block; margin-left: 6px; transition: transform .2s; }
 .login-btn:hover .arrow { transform: translateX(4px); }
 .login-btn.busy::after { border-color: #fff #fff #fff transparent; }
-.login-card .login-tag { text-align: center; font-size: .82rem; color: #a1a1aa; margin-top: 4px; }
-.login-tag em { font-style: normal; color: #d27a8c; }
 @media (max-width: 520px) {
   .login-deco .s-kid { width: 92px; top: 1.5%; left: 3%; }
   .login-deco .s-smile { width: 58px; top: 3%; right: 6%; }
