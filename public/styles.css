@@ -602,10 +602,7 @@ td.num { white-space: nowrap; }
 .login-deco { position: absolute; inset: 0; pointer-events: none; }
 .login-deco .sticker { position: absolute; height: auto; user-select: none; -webkit-user-drag: none;
   filter: drop-shadow(0 10px 14px rgba(16,24,40,.12)); rotate: var(--r, 0deg); animation: bob 6s ease-in-out infinite; }
-.login-deco .s-kid { width: 170px; top: 9%; left: 11%; --r: -10deg; }
-.login-deco .s-smile { width: 96px; top: 12%; right: 16%; --r: 8deg; animation-delay: -2s; }
 .login-deco .s-bowl { width: 160px; top: 42%; right: 8%; --r: 9deg; animation-delay: -4s; }
-.login-deco .s-squirrel { width: 104px; bottom: 9%; left: 17%; --r: -6deg; animation-delay: -1s; }
 .login-deco .s-clovers { width: 92px; bottom: 12%; right: 20%; --r: 14deg; animation-delay: -3s; filter: none; opacity: .85; }
 .login-deco .s-squiggle { width: 340px; top: 38%; left: 2%; --r: -8deg; opacity: .55; filter: none; animation: none; }
 @keyframes bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -12px; } }
@@ -645,7 +642,7 @@ td.num { white-space: nowrap; }
 .login-btn.busy::after { border-color: #fff #fff #fff transparent; }
 @media (max-width: 520px) {
   .login-deco .s-clovers { width: 60px; bottom: 3%; right: 8%; }
-  .login-deco .s-kid, .login-deco .s-smile, .login-deco .s-squirrel, .login-deco .s-bowl, .login-deco .s-squiggle { display: none; }
+  .login-deco .s-bowl, .login-deco .s-squiggle { display: none; }
   .login-card { padding: 28px 22px 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
