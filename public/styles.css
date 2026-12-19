@@ -664,3 +664,13 @@ td.num { white-space: nowrap; }
 .login-card .field input:-webkit-autofill, .login-card .field input:-webkit-autofill:hover, .login-card .field input:-webkit-autofill:focus {
   -webkit-box-shadow: 0 0 0 40px #fafaf9 inset; -webkit-text-fill-color: var(--text); caret-color: var(--text); }
 @media (max-width: 520px) { .login-card { padding: 24px 20px 20px; } }
+
+/* Cafe website fonts on the login page: Mitr for headings and the button, Caramella for the rest */
+@font-face { font-family: "Mitr"; src: url("fonts/mitr-500.woff2") format("woff2"); font-weight: 500; font-display: swap; }
+@font-face { font-family: "Mitr"; src: url("fonts/mitr-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+@font-face { font-family: "Caramella"; src: url("fonts/caramella.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+.login-card, .login-card input, .login-card label { font-family: "Caramella", system-ui, sans-serif; }
+.login-hello h2, .btn.primary.login-btn, .login-card .pw-toggle, .login-brand .legal-name { font-family: "Mitr", system-ui, sans-serif; font-weight: 500; }
+.login-card .login-sub { font-size: .9rem; }
+.login-card label { font-size: .86rem; }
+.login-card .field input { font-size: .98rem; }
