@@ -1160,3 +1160,32 @@ test("security: Supabase public API roles can't read any table", async () => {
   // the app itself still reads normally
   assert.equal((await call("GET", "/items", { token: adminToken })).status, 200);
 });
+
+test("staff: a staff profile can be deleted; locked payslips stay readable", async () => {
+  // A new staff member with a roster shift and a mark: everything goes with them.
+  const fresh = (await call("POST", "/employees", { token: adminToken, body: { full_name: "Temp Helper", start_date: "2026-12-01", user_id: null } })).data;
+  await call("POST", "/shifts", { token: adminToken, body: { employee_id: fresh.id, day: "2026-12-20", start_time: "09:00", end_time: "18:00", break_mins: 60 } });
+  const siti = (await call("GET", "/employees?all=1", { token: adminToken })).data.find((e) => e.full_name === "Siti Aminah");
+  const sitiToken = await login("siti", "pass1234");
+  assert.equal((await call("DELETE", `/employees/${fresh.id}`, { token: sitiToken })).status, 403, "only HR / admin can delete");
+
+  const gone = await call("DELETE", `/employees/${fresh.id}`, { token: adminToken });
+  assert.equal(gone.status, 200);
+  assert.equal(gone.data.payslips_kept, 0);
+  assert.equal((await call("GET", `/employees/${fresh.id}`, { token: adminToken })).status, 404);
+  const { rows: shifts } = await pool.query("SELECT 1 FROM shifts WHERE employee_id = $1", [fresh.id]);
+  assert.equal(shifts.length, 0);
+
+  // Siti has a locked payslip: the profile goes, the payslip stays with her name.
+  const run = (await call("GET", "/payroll-runs", { token: adminToken })).data.find((r) => r.period === "2026-12");
+  const del = await call("DELETE", `/employees/${siti.id}`, { token: adminToken });
+  assert.equal(del.status, 200);
+  assert.equal(del.data.payslips_kept, 1);
+  const detail = (await call("GET", `/payroll-runs/${run.id}`, { token: adminToken })).data;
+  const slip = detail.payslips.find((s) => s.full_name === "Siti Aminah");
+  assert.ok(slip, "payslip still listed");
+  assert.equal((await call("GET", `/payslips/${slip.id}`, { token: adminToken })).status, 200);
+  const r = await call("GET", "/reports/payroll_summary?from=2026-01-01&to=2026-12-31", { token: adminToken });
+  assert.equal(r.status, 200);
+  assert.equal((await call("DELETE", `/employees/${siti.id}`, { token: adminToken })).status, 404);
+});

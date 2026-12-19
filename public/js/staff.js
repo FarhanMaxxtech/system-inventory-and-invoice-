@@ -114,7 +114,7 @@ async function employeePage(main, id) {
       </fieldset>` : ""}
       ${"notes" in e || !id ? `<label>Notes <textarea name="notes" rows="2" ${ro}>${esc(e.notes || "")}</textarea></label>` : ""}
       <p class="error" hidden></p>
-      ${edit ? `<div class="dialog-actions">${id ? `<button type="button" class="btn ghost" id="set-pin">${e.has_pin ? "Change" : "Set"} clock-in PIN</button>` : ""}<span class="spacer"></span><button class="btn primary">Save</button></div>` : ""}
+      ${edit ? `<div class="dialog-actions">${id ? `<button type="button" class="btn ghost" id="set-pin">${e.has_pin ? "Change" : "Set"} clock-in PIN</button><button type="button" class="btn ghost danger" id="del-emp">Delete staff</button>` : ""}<span class="spacer"></span><button class="btn primary">Save</button></div>` : ""}
     </form>
     ${id ? `<div class="grid-2">
       <div><h2 class="section">Leave this year</h2>${tableHtml(
@@ -151,6 +151,22 @@ async function employeePage(main, id) {
       else go(`#/staff/emp/${saved.id}`);
     } catch (ex) {
       showFormError(form, ex.message);
+    }
+  });
+  $("#del-emp")?.addEventListener("click", async () => {
+    const name = e.preferred_name || e.full_name;
+    const ok = await confirmDialog(
+      "Delete staff profile?",
+      `Delete ${name} for good? Their roster, attendance, leave, files and history are removed too. Payslips from approved or locked payrolls are kept. If they just left, setting Status to Resigned keeps everything instead. This can't be undone.`,
+      { okLabel: "Delete" }
+    );
+    if (!ok) return;
+    try {
+      await api(`/employees/${id}`, { method: "DELETE" });
+      toast(`${name} deleted`);
+      go("#/staff/list");
+    } catch (ex) {
+      toast(ex.message, true);
     }
   });
   $("#set-pin")?.addEventListener("click", () =>
