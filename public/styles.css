@@ -597,13 +597,9 @@ td.num { white-space: nowrap; }
 .money-card .split .not-banked { background: #fff7ed; color: #b45309; }
 .money-card .split .not-banked span { font-weight: 600; font-size: .85rem; }
 
-/* Login: white page with soft brand colours, cafe stickers from cheevitcheevacafe.com and a friendly greeting */
-.login { position: relative; overflow: hidden; background: #fff; --mango: #f2a93b; --blush: #f4b6c2; }
+/* Login: warm off-white page (#f5f2ee, same as cheevitcheevacafe.com), cafe stickers from cheevitcheevacafe.com and a friendly greeting */
+.login { position: relative; overflow: hidden; background: #f5f2ee; --mango: #f2a93b; --blush: #f4b6c2; }
 .login-deco { position: absolute; inset: 0; pointer-events: none; }
-.login-deco .blob { position: absolute; border-radius: 50%; filter: blur(60px); opacity: .5; animation: drift 18s ease-in-out infinite alternate; }
-.login-deco .b1 { width: 420px; height: 420px; background: #cfe8d5; top: -140px; left: -120px; }
-.login-deco .b2 { width: 360px; height: 360px; background: #fde3b8; bottom: -120px; right: -100px; animation-delay: -6s; }
-.login-deco .b3 { width: 240px; height: 240px; background: #fbd9e0; top: 55%; left: 8%; opacity: .45; animation-delay: -12s; }
 .login-deco .sticker { position: absolute; height: auto; user-select: none; -webkit-user-drag: none;
   filter: drop-shadow(0 10px 14px rgba(16,24,40,.12)); rotate: var(--r, 0deg); animation: bob 6s ease-in-out infinite; }
 .login-deco .s-kid { width: 170px; top: 9%; left: 11%; --r: -10deg; }
@@ -612,12 +608,11 @@ td.num { white-space: nowrap; }
 .login-deco .s-squirrel { width: 104px; bottom: 9%; left: 17%; --r: -6deg; animation-delay: -1s; }
 .login-deco .s-clovers { width: 92px; bottom: 12%; right: 20%; --r: 14deg; animation-delay: -3s; filter: none; opacity: .85; }
 .login-deco .s-squiggle { width: 340px; top: 38%; left: 2%; --r: -8deg; opacity: .55; filter: none; animation: none; }
-@keyframes drift { to { transform: translate(40px, 30px) scale(1.08); } }
 @keyframes bob { 0%, 100% { translate: 0 0; } 50% { translate: 0 -12px; } }
 
 .login-card {
   position: relative; z-index: 1; max-width: 390px; padding: 34px 30px 26px; gap: 14px; border: 1px solid #eef0ec; border-radius: 24px;
-  background: rgba(255,255,255,.92); backdrop-filter: blur(6px);
+  background: #fff;
   box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 24px 60px -12px rgba(41,104,58,.18);
   animation: rise .6s cubic-bezier(.2,.8,.2,1) both;
 }
@@ -659,5 +654,5 @@ td.num { white-space: nowrap; }
   .login-card { padding: 28px 22px 22px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .login-deco .blob, .login-deco .sticker, .login-card, .login-hello .wave { animation: none; }
+  .login-deco .sticker, .login-card, .login-hello .wave { animation: none; }
 }
