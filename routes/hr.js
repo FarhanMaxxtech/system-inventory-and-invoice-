@@ -192,6 +192,21 @@ router.put("/employees/:id", requirePerm("hr.edit"), async (req, res) => {
   res.json(hidePay(req, out));
 });
 
+router.delete("/employees/:id", requirePerm("hr.edit"), async (req, res) => {
+  const id = idParam(req.params.id);
+  const out = await withTransaction(async (db) => {
+    const { rows } = await db.query("SELECT id, emp_no, full_name FROM employees WHERE id = $1 FOR UPDATE", [id]);
+    if (!rows.length) throw new HttpError(404, "Staff member not found");
+    // Draft payslips are dropped (the draft is worked out again); approved and locked ones stay.
+    await db.query("DELETE FROM payslips p USING payroll_runs r WHERE r.id = p.run_id AND p.employee_id = $1 AND r.status = 'draft'", [id]);
+    const kept = (await db.query("SELECT count(*)::int AS n FROM payslips WHERE employee_id = $1", [id])).rows[0].n;
+    await db.query("DELETE FROM employees WHERE id = $1", [id]);
+    await audit(db, req.user, "employee.delete", "employee", id, { name: rows[0].full_name, emp_no: rows[0].emp_no, payslips_kept: kept });
+    return { ok: true, payslips_kept: kept };
+  });
+  res.json(out);
+});
+
 router.post("/employees/:id/events", requirePerm("hr.edit"), async (req, res) => {
   const id = idParam(req.params.id);
   const b = req.body || {};
