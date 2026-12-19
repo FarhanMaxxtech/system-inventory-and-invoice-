@@ -92,7 +92,7 @@ router.get("/cash/meta", requirePerm("cash.view"), async (req, res) => {
     in_categories: s.cash_in_categories || [],
     out_categories: s.cash_out_categories || [],
     hold_limit: Number(s.cash_hold_limit ?? 2000),
-    bankin_step: Number(s.cash_bankin_step ?? 5),
+    bankin_step: Number(s.cash_bankin_step ?? 10),
     invoice_methods: INVOICE_METHODS,
   });
 });
@@ -146,7 +146,7 @@ router.get("/cash/overview", requirePerm("cash.view"), async (req, res) => {
     net: round2(totalIn - totalOut),
     by_category: byCat.rows,
     hold_limit: holdLimit,
-    bankin_step: Number(s.cash_bankin_step ?? 5),
+    bankin_step: Number(s.cash_bankin_step ?? 10),
     over_limit: holdLimit > 0 && cashOnHand > holdLimit,
     last_bank_in: lastBankIn.rows[0].last,
     ...flags.rows[0],

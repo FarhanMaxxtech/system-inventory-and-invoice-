@@ -1012,7 +1012,7 @@ test("cash flow: accounts, money in/out, bank-in with proof, counts and checks",
   assert.match(line.description, /float RM 200.00 kept/);
   const outLine = (await call("GET", `/cash/ledger?account_id=${drawer.data.id}&from=${t}&to=${t}`, { token: adminToken })).data.rows.find((r) => r.transfer_id);
   assert.equal(outLine.carried, carry);
-  assert.equal((await call("GET", "/cash/meta", { token: adminToken })).data.bankin_step, 5);
+  assert.equal((await call("GET", "/cash/meta", { token: adminToken })).data.bankin_step, 10);
 
   // Tick against the statement; a ticked line can't be deleted until unticked.
   assert.equal((await call("POST", "/cash/verify", { token: adminToken, body: { source: "entry", id: line.id } })).status, 200);
