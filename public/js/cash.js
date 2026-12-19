@@ -98,7 +98,7 @@ async function bankInDialog() {
   const m = await cashMeta();
   const cash = activeAccounts(m, "cash");
   const bank = activeAccounts(m, "bank");
-  const step = m.bankin_step || 5;
+  const step = m.bankin_step || 10;
   if (!cash.length || !bank.length) return toast("You need a cash account and a bank account first (Accounts)", true);
   const first = suggestedBankIn(cash[0], step);
   const form = openDialog({
