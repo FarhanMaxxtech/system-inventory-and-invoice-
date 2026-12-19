@@ -150,7 +150,7 @@ async function slipPage(main, id) {
     <label>Description <input name="label" value="${esc(l.label || "")}" /></label><label>RM <input name="amount" type="number" step="0.01" value="${l.amount ?? ""}" /></label>
     <label>Note <input name="detail" value="${esc(l.detail || "")}" /></label></div>`;
   main.innerHTML = `<div class="page-head no-print"><a href="#/payroll/run/${s.run_id}" class="btn ghost small">← ${monthName(s.period)}</a><h1>${esc(s.snapshot.full_name)}</h1>
-      <span class="spacer"></span><button class="btn" onclick="window.print()">Print / save PDF</button></div>
+      <span class="spacer"></span><button class="btn" data-print>Print / save PDF</button></div>
     ${s.checks.length ? `<div class="checks no-print"><ul>${s.checks.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
     ${payslipHtml(s)}
     <div class="no-print">

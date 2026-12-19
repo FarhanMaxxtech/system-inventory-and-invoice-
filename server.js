@@ -5,11 +5,11 @@ const express = require("express");
 const compression = require("compression");
 const crypto = require("crypto");
 const fs = require("fs");
-const cors = require("cors");
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { pool, migrate } = require("./db");
-const { HttpError, text, ROLES, permissionsFor, getSettings, loadUser } = require("./lib/core");
+const { HttpError, text, ROLES, permissionsFor, getSettings, loadUser, forgetUser } = require("./lib/core");
+const { securityHeaders, loginLimiter } = require("./lib/security");
 
 const PORT = Number(process.env.PORT) || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -21,7 +21,13 @@ if (!JWT_SECRET || JWT_SECRET.length < 16) {
 }
 
 const app = express();
-app.use(cors());
+// Don't tell visitors which server software runs the app.
+app.disable("x-powered-by");
+// Render puts one proxy in front of the app: trust it for the visitor's address and for HTTPS.
+app.set("trust proxy", Number(process.env.TRUST_PROXY ?? 1));
+// The page and the API come from the same address, so no other website is allowed to call the API
+// (no CORS headers are sent), and browsers get safety headers on every response.
+app.use(securityHeaders);
 // Send pages and data zipped: about a fifth of the size, so they arrive faster on phones and slow Wi-Fi.
 app.use(compression());
 const RAW_UPLOADS = ["/api/documents", "/api/hr-files", "/api/ops-files", "/api/cash-files"];
@@ -63,8 +69,16 @@ vendor("/vendor/jspdf", "jspdf/dist");
 // ---------- auth ----------
 
 function signToken(user) {
-  return jwt.sign({ sub: user.id, username: user.username, role: user.role }, JWT_SECRET, { expiresIn: TOKEN_TTL });
+  return jwt.sign({ sub: user.id, username: user.username, role: user.role, v: user.session_version || 0 }, JWT_SECRET, {
+    algorithm: "HS256",
+    expiresIn: TOKEN_TTL,
+  });
 }
+
+// Used when the username doesn't exist, so a wrong username takes as long as a wrong password
+// and nobody can find out which usernames exist by timing the answer.
+const DUMMY_HASH = bcrypt.hashSync(crypto.randomBytes(16).toString("hex"), 10);
+const MIN_PASSWORD = 8;
 
 const publicUser = (u) => ({
   id: u.id ?? u.sub,
@@ -81,7 +95,7 @@ async function requireAuth(req, res, next) {
   if (!token) return next(new HttpError(401, "Please log in"));
   let payload;
   try {
-    payload = jwt.verify(token, JWT_SECRET);
+    payload = jwt.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
   } catch {
     return next(new HttpError(401, "Session expired, please log in again"));
   }
@@ -89,6 +103,8 @@ async function requireAuth(req, res, next) {
   try {
     const u = await loadUser(payload.sub);
     if (!u || !u.active) return next(new HttpError(401, "This account is no longer active"));
+    // A password change or reset signs out every older login.
+    if ((payload.v || 0) !== (u.session_version || 0)) return next(new HttpError(401, "Your password was changed, please log in again"));
     req.user = { sub: u.id, username: u.username, role: u.role, full_name: u.full_name };
     next();
   } catch (err) {
@@ -122,13 +138,18 @@ app.post("/api/auth/login", async (req, res) => {
   const username = text(req.body?.username).toLowerCase();
   const password = typeof req.body?.password === "string" ? req.body.password : "";
   if (!username || !password) throw new HttpError(400, "Username and password are required");
+  if (username.length > 64 || password.length > 200) throw new HttpError(401, "Wrong username or password");
+  loginLimiter.check(req.ip, username);
 
   const { rows } = await pool.query("SELECT * FROM users WHERE username = $1", [username]);
   const user = rows[0];
-  if (!user || !(await bcrypt.compare(password, user.password_hash))) {
-    await pool.query("INSERT INTO audit_log (username, action, details) VALUES ($1, 'login.failed', NULL)", [username]).catch(() => {});
+  const ok = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
+  if (!user || !ok) {
+    loginLimiter.failed(req.ip, username);
+    await pool.query("INSERT INTO audit_log (username, action, details) VALUES ($1, 'login.failed', $2)", [username, JSON.stringify({ ip: req.ip })]).catch(() => {});
     throw new HttpError(401, "Wrong username or password");
   }
+  loginLimiter.succeeded(req.ip, username);
   if (user.active === false) throw new HttpError(401, "This account has been switched off. Ask the owner.");
   await pool.query("UPDATE users SET last_login_at = now() WHERE id = $1", [user.id]);
   await pool.query("INSERT INTO audit_log (user_id, username, action) VALUES ($1, $2, 'login')", [user.id, user.username]);
@@ -143,16 +164,21 @@ app.get("/api/auth/me", requireAuth, async (req, res) => {
 
 app.post("/api/auth/password", requireAuth, async (req, res) => {
   const { currentPassword, newPassword } = req.body || {};
-  if (typeof newPassword !== "string" || newPassword.length < 6) {
-    throw new HttpError(400, "New password must be at least 6 characters");
+  if (typeof newPassword !== "string" || newPassword.length < MIN_PASSWORD || newPassword.length > 200) {
+    throw new HttpError(400, `New password must be at least ${MIN_PASSWORD} characters`);
   }
   const { rows } = await pool.query("SELECT password_hash FROM users WHERE id = $1", [req.user.sub]);
   if (!rows[0] || !(await bcrypt.compare(String(currentPassword || ""), rows[0].password_hash))) {
     throw new HttpError(400, "Current password is wrong");
   }
-  await pool.query("UPDATE users SET password_hash = $1 WHERE id = $2", [await bcrypt.hash(newPassword, 10), req.user.sub]);
+  // Bumping session_version signs out the account everywhere else; this device gets a fresh login.
+  const { rows: updated } = await pool.query(
+    "UPDATE users SET password_hash = $1, session_version = session_version + 1 WHERE id = $2 RETURNING id, username, role, session_version",
+    [await bcrypt.hash(newPassword, 10), req.user.sub]
+  );
+  forgetUser(req.user.sub);
   await pool.query("INSERT INTO audit_log (user_id, username, action) VALUES ($1, $2, 'password.change')", [req.user.sub, req.user.username]);
-  res.json({ ok: true });
+  res.json({ ok: true, token: signToken(updated[0]) });
 });
 
 // Everything below needs a logged-in user.

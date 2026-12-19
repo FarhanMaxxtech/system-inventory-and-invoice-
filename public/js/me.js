@@ -10,7 +10,7 @@ registerView("me", {
   async load(main, [kind, id]) {
     if (kind === "payslip") {
       const s = await api(`/me/payslips/${Number(id)}`);
-      main.innerHTML = `<div class="page-head no-print"><a href="#/me" class="btn ghost small">← My work</a><span class="spacer"></span><button class="btn" onclick="window.print()">Print / save PDF</button></div>${payslipHtml(s)}`;
+      main.innerHTML = `<div class="page-head no-print"><a href="#/me" class="btn ghost small">← My work</a><span class="spacer"></span><button class="btn" data-print>Print / save PDF</button></div>${payslipHtml(s)}`;
       return;
     }
     const [me, slips] = await Promise.all([api("/me"), api("/me/payslips")]);

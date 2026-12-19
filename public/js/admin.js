@@ -37,7 +37,7 @@ registerView("users", {
       openDialog({
         title: "Add user",
         body: `<div class="row"><label>Username <input name="username" required autocapitalize="none" /></label><label>Full name <input name="full_name" /></label></div>
-          <div class="row"><label>Password (6+ characters) <input name="password" type="password" minlength="6" required autocomplete="new-password" /></label>
+          <div class="row"><label>Password (8+ characters) <input name="password" type="password" minlength="8" required autocomplete="new-password" /></label>
           <label>Role <select name="role">${roleOpts("staff")}</select></label></div>`,
         onSubmit: async (f) => {
           await api("/users", { method: "POST", body: Object.fromEntries(new FormData(f)) });
@@ -53,7 +53,7 @@ registerView("users", {
           title: `Edit ${u.username}`,
           body: `<label>Full name <input name="full_name" value="${esc(u.full_name || "")}" /></label>
             <label>Role <select name="role">${roleOpts(u.role)}</select></label>
-            <label>New password (leave blank to keep) <input name="password" type="password" minlength="6" autocomplete="new-password" /></label>
+            <label>New password (leave blank to keep) <input name="password" type="password" minlength="8" autocomplete="new-password" /></label>
             <label class="check"><input type="checkbox" name="active" ${u.active ? "checked" : ""} /> Account active (untick to stop this person logging in)</label>`,
           actions: [{
             label: "Delete user", cls: "ghost danger",

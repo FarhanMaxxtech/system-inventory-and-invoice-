@@ -175,7 +175,7 @@ async function poDetail(main, id) {
   const st = p.status;
   const btn = (show, idAttr, label, cls = "") => (show ? `<button class="btn ${cls}" id="${idAttr}">${label}</button>` : "");
   main.innerHTML = `<div class="page-head no-print"><a href="#/purchasing/orders" class="btn ghost small">← Orders</a><h1>${esc(p.po_no)}</h1>${poBadge(p)}<span class="spacer"></span>
-      <button class="btn ghost" onclick="window.print()">Print / PDF</button>
+      <button class="btn ghost" data-print>Print / PDF</button>
       ${btn(["draft", "submitted"].includes(st) && can("purchasing.edit"), "po-edit", "Edit")}
       ${btn(st === "draft" && can("purchasing.edit"), "po-submit", can("purchasing.approve") ? "Approve order" : "Submit for approval", "primary")}
       ${btn(st === "submitted" && can("purchasing.approve"), "po-approve", "Approve", "primary")}

@@ -23,8 +23,8 @@ router.post("/users", requirePerm("users.manage"), async (req, res) => {
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
     throw new HttpError(400, "Username must be 3-32 letters, numbers, dots, dashes or underscores");
   }
-  if (typeof password !== "string" || password.length < 6) {
-    throw new HttpError(400, "Password must be at least 6 characters");
+  if (typeof password !== "string" || password.length < 8 || password.length > 200) {
+    throw new HttpError(400, "Password must be at least 8 characters");
   }
   try {
     const { rows } = await pool.query(
@@ -56,12 +56,15 @@ router.put("/users/:id", requirePerm("users.manage"), async (req, res) => {
   if (id === req.user.sub && (next.role !== "admin" || !next.active)) {
     throw new HttpError(400, "You cannot remove your own admin access");
   }
-  await pool.query("UPDATE users SET role = $1, active = $2, full_name = $3 WHERE id = $4", [next.role, next.active, next.full_name, id]);
-  forgetUser(id);
-  if (b.password) {
-    if (typeof b.password !== "string" || b.password.length < 6) throw new HttpError(400, "Password must be at least 6 characters");
-    await pool.query("UPDATE users SET password_hash = $1 WHERE id = $2", [await bcrypt.hash(b.password, 10), id]);
+  if (b.password && (typeof b.password !== "string" || b.password.length < 8 || b.password.length > 200)) {
+    throw new HttpError(400, "Password must be at least 8 characters");
   }
+  await pool.query("UPDATE users SET role = $1, active = $2, full_name = $3 WHERE id = $4", [next.role, next.active, next.full_name, id]);
+  if (b.password) {
+    // A reset signs the person out on every device, so the old password's logins stop working.
+    await pool.query("UPDATE users SET password_hash = $1, session_version = session_version + 1 WHERE id = $2", [await bcrypt.hash(b.password, 10), id]);
+  }
+  forgetUser(id);
   await audit(null, req.user, "user.update", "user", id, {
     username: before.username,
     role: next.role !== before.role ? { from: before.role, to: next.role } : undefined,

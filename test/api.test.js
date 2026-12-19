@@ -35,6 +35,12 @@ async function call(method, p, { token, body } = {}) {
 
 before(async () => {
   await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+  // Stand-ins for Supabase's public API roles, so the lock-down can be checked.
+  await pool.query(`DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF;
+    IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF;
+  END $$`);
+  await pool.query("GRANT USAGE ON SCHEMA public TO anon, authenticated; ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated");
   // Build the database the way the live one was built (old schema + seed), then upgrade it.
   await pool.query(fs.readFileSync(path.join(__dirname, "..", "database", "schema.sql"), "utf8"));
   await pool.query(fs.readFileSync(path.join(__dirname, "..", "database", "seed-items.sql"), "utf8"));
@@ -74,9 +80,9 @@ test("seed data loads and summary counts it", async () => {
 });
 
 test("admin creates staff; staff can adjust stock but not edit items", async () => {
-  const u = await call("POST", "/users", { token: adminToken, body: { username: "anna", password: "pass123" } });
+  const u = await call("POST", "/users", { token: adminToken, body: { username: "anna", password: "pass1234" } });
   assert.equal(u.status, 201);
-  staffToken = (await call("POST", "/auth/login", { body: { username: "anna", password: "pass123" } })).data.token;
+  staffToken = (await call("POST", "/auth/login", { body: { username: "anna", password: "pass1234" } })).data.token;
 
   const item = (await call("GET", "/items", { token: staffToken })).data.find((i) => i.name === "Sticky Rice");
   const r = await call("POST", `/items/${item.id}/adjust`, { token: staffToken, body: { change: -2, note: "used" } });
@@ -145,11 +151,11 @@ let kitchenToken, storeToken, financeToken, supplierId, butterId;
 
 test("roles: new roles can be created and permissions are enforced", async () => {
   for (const [u, role] of [["kit", "kitchen"], ["store", "storekeeper"], ["fin", "finance"]]) {
-    assert.equal((await call("POST", "/users", { token: adminToken, body: { username: u, password: "pass123", role } })).status, 201);
+    assert.equal((await call("POST", "/users", { token: adminToken, body: { username: u, password: "pass1234", role } })).status, 201);
   }
-  kitchenToken = await login("kit", "pass123");
-  storeToken = await login("store", "pass123");
-  financeToken = await login("fin", "pass123");
+  kitchenToken = await login("kit", "pass1234");
+  storeToken = await login("store", "pass1234");
+  financeToken = await login("fin", "pass1234");
   const me = (await call("GET", "/auth/me", { token: kitchenToken })).data.user;
   assert.equal(me.role, "kitchen");
   assert.ok(me.permissions.includes("stock.move"));
@@ -375,7 +381,7 @@ test("audit log records sensitive actions; switched-off users are locked out", a
   const kit = users.find((u) => u.username === "kit");
   await call("PUT", `/users/${kit.id}`, { token: adminToken, body: { active: false } });
   assert.equal((await call("GET", "/items", { token: kitchenToken })).status, 401);
-  assert.equal((await call("POST", "/auth/login", { body: { username: "kit", password: "pass123" } })).status, 401);
+  assert.equal((await call("POST", "/auth/login", { body: { username: "kit", password: "pass1234" } })).status, 401);
   const settings = await call("PUT", "/settings", { token: adminToken, body: { company_name: "Cheevit Cheeva Test" } });
   assert.equal(settings.data.company_name, "Cheevit Cheeva Test");
   assert.equal((await call("PUT", "/settings", { token: financeToken, body: { company_name: "x" } })).status, 403);
@@ -385,8 +391,8 @@ test("audit log records sensitive actions; switched-off users are locked out", a
 
 let creamId, poId;
 const managerLogin = async () => {
-  await call("POST", "/users", { token: adminToken, body: { username: "mgr", password: "pass123", role: "manager" } });
-  return login("mgr", "pass123");
+  await call("POST", "/users", { token: adminToken, body: { username: "mgr", password: "pass1234", role: "manager" } });
+  return login("mgr", "pass1234");
 };
 
 test("reorder suggestions turn into a draft PO per supplier", async () => {
@@ -452,7 +458,7 @@ test("deliveries: partial receipt posts stock; over-delivery waits for a manager
   assert.ok(g2.data.needs_approval_reasons[0].startsWith("More"));
   cream = (await call("GET", "/items", { token: adminToken })).data.find((i) => i.id === creamId);
   assert.equal(cream.qty, 26, "nothing posted while waiting");
-  const mgrToken = await login("mgr", "pass123");
+  const mgrToken = await login("mgr", "pass1234");
   const ap = await call("POST", `/goods-receipts/${g2.data.id}/approve`, { token: mgrToken });
   assert.equal(ap.data.status, "posted");
   assert.equal((await call("GET", `/purchase-orders/${poId}`, { token: storeToken })).data.status, "completed");
@@ -591,7 +597,7 @@ test("statutory calculations follow the official bands", async () => {
 
 test("staff, roster, clock in/out, leave and a full payroll month", async () => {
   // A staff login linked to an employee record.
-  await call("POST", "/users", { token: adminToken, body: { username: "siti", password: "pass123", role: "kitchen", full_name: "Siti" } });
+  await call("POST", "/users", { token: adminToken, body: { username: "siti", password: "pass1234", role: "kitchen", full_name: "Siti" } });
   const users = (await call("GET", "/users", { token: adminToken })).data;
   const sitiUser = users.find((u) => u.username === "siti");
   const created = await call("POST", "/employees", {
@@ -606,7 +612,7 @@ test("staff, roster, clock in/out, leave and a full payroll month", async () => 
   const emp = created.data;
   assert.equal(emp.emp_no, "E001");
   // Kitchen staff can't open staff records; HR fields hidden from managers.
-  const sitiToken = await login("siti", "pass123");
+  const sitiToken = await login("siti", "pass1234");
   assert.equal((await call("GET", "/employees", { token: sitiToken })).status, 403);
 
   // Salary change is recorded as an event.
@@ -733,8 +739,8 @@ test("staff, roster, clock in/out, leave and a full payroll month", async () => 
 // ---------- stage 5: operations, loyalty, Employee of the Month ----------
 
 test("equipment, checklists, temperatures, incidents and training", async () => {
-  await call("POST", "/users", { token: adminToken, body: { username: "joe", password: "pass123", role: "kitchen" } });
-  const joe = await login("joe", "pass123");
+  await call("POST", "/users", { token: adminToken, body: { username: "joe", password: "pass1234", role: "kitchen" } });
+  const joe = await login("joe", "pass1234");
   const eq = await call("POST", "/equipment", { token: adminToken, body: { name: "Espresso machine", serial_no: "SN1", location: "Bar", service_every_days: 90 } });
   assert.equal(eq.status, 201);
   assert.ok(eq.data.next_service_date);
@@ -780,8 +786,8 @@ test("equipment, checklists, temperatures, incidents and training", async () => 
 });
 
 test("customers, points, vouchers and feedback", async () => {
-  await call("POST", "/users", { token: adminToken, body: { username: "cash", password: "pass123", role: "cashier" } });
-  const cash = await login("cash", "pass123");
+  await call("POST", "/users", { token: adminToken, body: { username: "cash", password: "pass1234", role: "cashier" } });
+  const cash = await login("cash", "pass1234");
   const a = await call("POST", "/customers", { token: cash, body: { name: "Aisha", phone: "012-345 6789", marketing_consent: true, birthday_month: new Date().getUTCMonth() + 1 } });
   assert.equal(a.status, 201);
   assert.equal(a.data.phone, "+60123456789");
@@ -824,7 +830,7 @@ test("customers, points, vouchers and feedback", async () => {
 });
 
 test("Employee of the Month: scoring, review, nominations and approval", async () => {
-  const siti = await login("siti", "pass123");
+  const siti = await login("siti", "pass1234");
   const mine = (await call("GET", "/me/eotm", { token: siti })).data;
   assert.ok(mine.colleagues.length >= 0);
   // Nominations are for the current month.
@@ -1075,4 +1081,82 @@ test("cash flow: monthly cash sales and bank-in reports", async () => {
   assert.equal(last.getCell(2).value, 1350.5);
   const bi = await get(`/cash/report/bankins.xlsx?month=${t.slice(0, 7)}`);
   assert.equal(bi.getRow(4).getCell(5).value, "Balance left to bank next time (RM)");
+});
+
+// ---------- security ----------
+
+test("security: safety headers on pages and API, no cross-site API access", async () => {
+  const page = await fetch(base.replace(/\/api$/, "/"));
+  assert.match(page.headers.get("content-security-policy"), /script-src 'self'/);
+  assert.match(page.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+  assert.equal(page.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(page.headers.get("x-frame-options"), "DENY");
+  assert.equal(page.headers.get("x-powered-by"), null);
+  const html = await page.text();
+  assert.doesNotMatch(html, /<script>|\son[a-z]+=/i, "no inline scripts or handlers");
+  const api = await fetch(base + "/health", { headers: { Origin: "https://evil.example" } });
+  assert.equal(api.headers.get("access-control-allow-origin"), null);
+  assert.equal(api.headers.get("cache-control"), "no-store");
+});
+
+test("security: no inline event handlers in the app's scripts", () => {
+  const dir = path.join(__dirname, "..", "public", "js");
+  for (const f of fs.readdirSync(dir)) {
+    assert.doesNotMatch(fs.readFileSync(path.join(dir, f), "utf8"), /\son(click|change|input|submit|load|error)="/, f);
+  }
+});
+
+test("security: too many wrong passwords locks that login for a while", async () => {
+  const { loginLimiter } = require("../lib/security");
+  await call("POST", "/users", { token: adminToken, body: { username: "guessme", password: "rightpass1" } });
+  for (let i = 0; i < 8; i++) assert.equal((await call("POST", "/auth/login", { body: { username: "guessme", password: "wrong" + i } })).status, 401);
+  const locked = await call("POST", "/auth/login", { body: { username: "guessme", password: "rightpass1" } });
+  assert.equal(locked.status, 429);
+  assert.match(locked.data.error, /wait/);
+  // other people can still log in
+  assert.equal((await call("POST", "/auth/login", { body: { username: "boss", password: "secret1" } })).status, 200);
+  loginLimiter.reset();
+  assert.equal((await call("POST", "/auth/login", { body: { username: "guessme", password: "rightpass1" } })).status, 200);
+});
+
+test("security: short passwords refused; password change signs out old logins", async () => {
+  assert.equal((await call("POST", "/users", { token: adminToken, body: { username: "shorty", password: "1234567" } })).status, 400);
+  await call("POST", "/users", { token: adminToken, body: { username: "mover", password: "firstpass1" } });
+  const t1 = (await call("POST", "/auth/login", { body: { username: "mover", password: "firstpass1" } })).data.token;
+  const t2 = (await call("POST", "/auth/login", { body: { username: "mover", password: "firstpass1" } })).data.token;
+  const ch = await call("POST", "/auth/password", { token: t1, body: { currentPassword: "firstpass1", newPassword: "secondpass2" } });
+  assert.equal(ch.status, 200);
+  assert.ok(ch.data.token);
+  assert.equal((await call("GET", "/auth/me", { token: t2 })).status, 401, "other device signed out");
+  assert.equal((await call("GET", "/auth/me", { token: t1 })).status, 401, "old token on this device too");
+  assert.equal((await call("GET", "/auth/me", { token: ch.data.token })).status, 200, "fresh token works");
+
+  // an admin reset signs the person out too
+  const users = (await call("GET", "/users", { token: adminToken })).data;
+  const id = users.find((u) => u.username === "mover").id;
+  assert.equal((await call("PUT", `/users/${id}`, { token: adminToken, body: { password: "thirdpass3" } })).status, 200);
+  assert.equal((await call("GET", "/auth/me", { token: ch.data.token })).status, 401);
+});
+
+test("security: tokens signed another way are refused", async () => {
+  const jwt = require("jsonwebtoken");
+  const forged = jwt.sign({ sub: 1, username: "boss", role: "admin" }, "", { algorithm: "none" });
+  assert.equal((await call("GET", "/auth/me", { token: forged })).status, 401);
+});
+
+test("security: Supabase public API roles can't read any table", async () => {
+  const { rows } = await pool.query(
+    "SELECT count(*)::int AS n FROM pg_class c JOIN pg_namespace s ON s.oid = c.relnamespace WHERE s.nspname = 'public' AND c.relkind = 'r' AND NOT c.relrowsecurity"
+  );
+  assert.equal(rows[0].n, 0, "row level security is on for every table");
+  const client = await pool.connect();
+  try {
+    await client.query("SET ROLE anon");
+    await assert.rejects(client.query("SELECT * FROM users"), /permission denied/);
+  } finally {
+    await client.query("RESET ROLE");
+    client.release();
+  }
+  // the app itself still reads normally
+  assert.equal((await call("GET", "/items", { token: adminToken })).status, 200);
 });
