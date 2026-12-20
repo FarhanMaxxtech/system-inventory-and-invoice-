@@ -10,6 +10,7 @@ const jwt = require("jsonwebtoken");
 const { pool, migrate } = require("./db");
 const { HttpError, text, ROLES, permissionsFor, getSettings, loadUser, forgetUser } = require("./lib/core");
 const { securityHeaders, loginLimiter } = require("./lib/security");
+const { setupKeepAwake } = require("./lib/keepAwake");
 
 const PORT = Number(process.env.PORT) || 3000;
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -217,6 +218,8 @@ if (require.main === module) {
     })
     .finally(() => {
       app.listen(PORT, () => console.log(`Cafe management system running on http://localhost:${PORT}`));
+      // Best effort: stop Render's free plan putting the app to sleep (see lib/keepAwake.js).
+      setupKeepAwake(pool).catch((err) => console.error("Keep-awake:", err.message));
     });
 }
 

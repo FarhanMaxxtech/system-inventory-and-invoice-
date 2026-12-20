@@ -198,3 +198,18 @@ so no setup is needed. Optionally, add a `DATABASE_URL` repository secret (the
 Session pooler string Render uses) and it will also query the database directly.
 
 You can run it by hand from the Actions tab ("Supabase keep-alive" > Run workflow).
+
+## Keeping the app awake on Render's free plan
+
+Render's free plan puts the app to sleep after about 15 minutes with no visits, and the
+next login then waits 30-60 seconds. To stop that, the app asks Supabase to visit its
+`/api/health` every 10 minutes, using Supabase's free built-in scheduler (`pg_cron`) and
+web requests (`pg_net`). This is set up automatically each time the app starts on Render
+(see `lib/keepAwake.js`); the Render log shows "Keep-awake: database will visit ...".
+
+- An app that never sleeps uses about 744 of Render's 750 free hours a month, so this
+  only fits if it is the only free Render service on the account.
+- GitHub Actions is not used for this: the repository is private, and a run every
+  10 minutes would need about 4,300 of the 2,000 free minutes a month.
+- To change the address, set `KEEP_AWAKE_URL`. To remove the scheduled visit, set
+  `KEEP_AWAKE=off` and restart.
