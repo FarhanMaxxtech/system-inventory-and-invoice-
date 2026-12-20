@@ -20,10 +20,7 @@
         <img class="brand-logo big" src="logo.png" alt="Cheevit Cheeva" />
         <h1 class="company-name sr-only">Cheevit Cheeva</h1>
         <span class="legal-name muted">Forsee Joy Sdn Bhd</span>
-      </div>
-      <div class="login-hello">
-        <h2 id="login-greet">Welcome back <span class="wave">👋</span></h2>
-        <p class="muted login-sub">Sign in to keep the sweet things running.</p>
+        <span class="login-system">Management System</span>
       </div>
       <label>Username
         <span class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/></svg>
@@ -35,6 +32,14 @@
       <p id="login-error" class="error" hidden></p>
       <button type="submit" class="btn primary login-btn">Sign in <svg class="arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
     </form>
+  </section>
+
+  <!-- Welcome: shown after signing in while the app loads -->
+  <section id="welcome-view" class="welcome" hidden aria-live="polite">
+    <img class="welcome-logo" src="logo.png" alt="" />
+    <h2 id="welcome-greet">Welcome back <span class="wave">👋</span></h2>
+    <p class="muted">Getting the sweet things running…</p>
+    <span class="welcome-dots" aria-hidden="true"><i></i><i></i><i></i></span>
   </section>
 
   <!-- App -->

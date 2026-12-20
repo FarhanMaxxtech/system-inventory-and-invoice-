@@ -668,3 +668,22 @@ td.num { white-space: nowrap; }
 /* Slightly smaller text across the app (Goda, 2026-12-19). Phones keep 16px in form boxes so they don't zoom in when typing. */
 html { font-size: 15px; }
 @media (max-width: 860px) { input, select, textarea { font-size: 16px !important; } }
+
+/* Login without the card: logo and form sit straight on the page (Goda, 2026-12-20) */
+.login-card { background: none; border: 0; box-shadow: none; backdrop-filter: none; padding: 0 4px; }
+.login-card::before { display: none; }
+.login-card .field input { background: #fff; border-color: #e4e0da; }
+.login-brand { margin-bottom: 6px; }
+
+/* Welcome screen after signing in */
+.welcome { min-height: 100vh; display: grid; place-content: center; justify-items: center; gap: 6px; text-align: center; background: #f5f2ee; padding: 16px; animation: rise .5s cubic-bezier(.2,.8,.2,1) both; }
+.welcome-logo { width: 120px; margin-bottom: 10px; }
+.welcome h2 { margin: 0; font-size: 1.5rem; letter-spacing: -.02em; color: var(--brand); }
+.welcome .wave { display: inline-block; transform-origin: 70% 70%; animation: wave 2.4s ease-in-out .3s 2; }
+.welcome p { margin: 0; font-size: .95rem; }
+.welcome-dots { display: flex; gap: 6px; margin-top: 14px; }
+.welcome-dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--brand); opacity: .25; animation: dot 1s ease-in-out infinite; }
+.welcome-dots i:nth-child(2) { animation-delay: .15s; } .welcome-dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes dot { 50% { opacity: 1; transform: translateY(-3px); } }
+@media (prefers-reduced-motion: reduce) { .welcome, .welcome .wave, .welcome-dots i { animation: none; } }
+.login-system { margin-top: -2px; font-size: .95rem; font-weight: 600; letter-spacing: -.01em; color: var(--brand); }
