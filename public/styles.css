@@ -687,3 +687,15 @@ html { font-size: 15px; }
 @keyframes dot { 50% { opacity: 1; transform: translateY(-3px); } }
 @media (prefers-reduced-motion: reduce) { .welcome, .welcome .wave, .welcome-dots i { animation: none; } }
 .login-system { margin-top: -2px; font-size: .95rem; font-weight: 600; letter-spacing: -.01em; color: var(--brand); }
+
+/* Smaller login block (Goda, 2026-12-20) */
+.login-card { max-width: 290px; gap: 9px; }
+.login-brand .brand-logo.big { width: 125px; }
+.login-brand .legal-name { font-size: .6rem; }
+.login-system { font-size: .85rem; }
+.login-card label { font-size: .74rem; }
+.login-card .field input { padding: 8px 10px 8px 34px; font-size: .86rem; border-radius: 9px; }
+.login-card .field input[name=password] { padding-right: 56px; }
+.login-card .field > svg { width: 15px; height: 15px; left: 11px; }
+.login-card .pw-toggle { font-size: .7rem; }
+.btn.primary.login-btn { padding: 9px; font-size: .86rem; border-radius: 9px; }
