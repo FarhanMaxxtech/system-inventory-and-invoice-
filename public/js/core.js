@@ -323,11 +323,17 @@ function logout() {
   state.user = null;
   localStorage.removeItem("ccrow.token");
   $("#app-view").hidden = true;
+  $("#welcome-view").hidden = true;
   $("#login-view").hidden = false;
 }
 
 async function enterApp(user) {
   state.user = user;
+  // Welcome screen with the greeting while the app loads (shown at least ~0.9s so it can be read).
+  const welcome = $("#welcome-view");
+  const shownAt = Date.now();
+  $("#login-view").hidden = true;
+  welcome.hidden = false;
   $("#whoami").textContent = user.full_name || user.username;
   $("#whorole").textContent = user.role_label;
   try {
@@ -346,7 +352,9 @@ async function enterApp(user) {
     toast(ex.message, true);
   }
   renderNav();
+  await new Promise((r) => setTimeout(r, Math.max(0, 900 - (Date.now() - shownAt))));
   $("#login-view").hidden = true;
+  welcome.hidden = true;
   $("#app-view").hidden = false;
   route();
 }
