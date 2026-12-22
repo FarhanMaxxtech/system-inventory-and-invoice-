@@ -1083,6 +1083,92 @@ test("cash flow: monthly cash sales and bank-in reports", async () => {
   assert.equal(bi.getRow(4).getCell(5).value, "Balance left to bank next time (RM)");
 });
 
+test("cup supply: prices, orders, delivery takes stock, payments land in cash flow", async () => {
+  const t = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10);
+  const as = (token) => (method, p, body) => call(method, p, { token, body });
+  const boss = as(adminToken);
+  const get = async () => (await boss("GET", "/supply")).data;
+  assert.equal((await as(staffToken)("GET", "/supply")).status, 403, "staff can't see it");
+
+  // The cups and lids already in stock are on the list, waiting for a price.
+  let d = await get();
+  assert.ok(d.products.length >= 5 && d.products.every((p) => p.price == null && /cup|lid/i.test(p.name)));
+  const [cup, lid] = [d.products.find((p) => p.name === "PET 12oz Cup"), d.products.find((p) => p.name === "PET 12oz Flat Lid")];
+  await boss("POST", `/items/${cup.id}/adjust`, { change: 50, reason: "in", unit_cost: 8 });
+  await boss("POST", `/items/${lid.id}/adjust`, { change: 50, reason: "in" });
+  const stockOf = async (id) => (await get()).products.find((p) => p.id === id).stock;
+  const start = await stockOf(cup.id);
+
+  const shop = await boss("POST", "/supply/shops", { name: "Shop A", terms_days: 14, prices: { [lid.id]: 5 } });
+  assert.equal(shop.status, 201);
+  assert.equal((await boss("POST", "/supply/shops", { name: "shop a" })).status, 400, "duplicate name");
+  const lines = [{ item_id: cup.id, qty: 10 }, { item_id: lid.id, qty: 10 }];
+  assert.equal((await boss("POST", "/supply/orders", { shop_id: shop.data.id, lines })).status, 400, "cup has no price yet");
+  await boss("PUT", `/supply/products/${cup.id}`, { price: 10.5 });
+  await boss("PUT", `/supply/products/${lid.id}`, { price: 5.5 });
+  assert.equal((await boss("POST", "/supply/orders", { shop_id: shop.data.id, lines: [] })).status, 400);
+  assert.equal((await boss("POST", "/supply/orders", { shop_id: shop.data.id, lines: [lines[0], lines[0]] })).status, 400);
+  const order = await boss("POST", "/supply/orders", { shop_id: shop.data.id, lines });
+  assert.equal(order.status, 201);
+  assert.equal(order.data.total, 155, "special lid price used");
+
+  // A later price change leaves the order alone, also when its quantity changes.
+  await boss("PUT", `/supply/products/${cup.id}`, { price: 11 });
+  const changed = await boss("PUT", `/supply/orders/${order.data.id}`, { shop_id: shop.data.id, lines: [{ item_id: cup.id, qty: 12 }, lines[1]] });
+  assert.equal(changed.data.total, 176);
+
+  // Too many cups: nothing moves, not even the line that was in stock.
+  const big = await boss("POST", "/supply/orders", { shop_id: shop.data.id, lines: [{ item_id: cup.id, qty: 1 }, { item_id: lid.id, qty: 99999 }] });
+  assert.equal((await boss("POST", `/supply/orders/${big.data.id}/deliver`, {})).status, 400);
+  assert.equal(await stockOf(cup.id), start);
+  assert.equal((await boss("POST", `/supply/orders/${big.data.id}/cancel`)).status, 200);
+  assert.equal((await boss("POST", `/supply/orders/${big.data.id}/deliver`, {})).status, 400, "cancelled");
+
+  assert.equal((await boss("POST", "/supply/payments", { shop_id: shop.data.id, amount: 1 })).status, 400, "nothing owed before delivery");
+  const twice = await Promise.all([1, 2].map(() => boss("POST", `/supply/orders/${order.data.id}/deliver`, {})));
+  assert.deepEqual(twice.map((r) => r.status).sort(), [200, 400], "a double click delivers once");
+  assert.equal(await stockOf(cup.id), start - 12);
+  d = await get();
+  assert.equal(d.shops[0].owed, 176);
+  assert.equal(d.orders.find((o) => o.id === order.data.id).left, 176);
+  assert.ok(d.orders.find((o) => o.id === order.data.id).lines[0].unit_cost > 0);
+
+  // Payment: not more than owed, shows as money in, and can only be deleted from here.
+  const drawer = d.accounts.find((a) => a.kind === "cash");
+  const balance = async () => (await boss("GET", "/cash/meta")).data.accounts.find((a) => a.id === drawer.id).balance;
+  const before = await balance();
+  assert.equal((await boss("POST", "/supply/payments", { shop_id: shop.data.id, account_id: drawer.id, amount: 176.01 })).status, 400);
+  assert.equal((await boss("POST", "/supply/payments", { shop_id: shop.data.id, amount: 100 })).status, 400, "account needed");
+  const pay = await boss("POST", "/supply/payments", { shop_id: shop.data.id, account_id: drawer.id, amount: 100 });
+  assert.equal(pay.status, 201);
+  assert.equal(Math.round((await balance()) * 100), Math.round((before + 100) * 100));
+  assert.equal((await get()).shops[0].owed, 76);
+  const entry = (await boss("GET", `/cash/ledger?from=${t}&to=${t}`)).data.rows.find((r) => r.category === "Cup supply");
+  assert.equal(entry.description, "Shop A");
+  assert.equal((await boss("DELETE", `/cash/entries/${entry.id}`)).status, 400);
+  assert.equal((await boss("PUT", `/cash/entries/${entry.id}`, { amount: 5 })).status, 400);
+  assert.equal((await boss("POST", `/supply/orders/${order.data.id}/undo-delivery`)).status, 400, "already partly paid");
+
+  // The late flag follows the pay-by date.
+  await pool.query("UPDATE supply_orders SET pay_by = $1::date - 1 WHERE id = $2", [t, order.data.id]);
+  assert.equal((await get()).shops[0].late, 76);
+
+  const ExcelJS = require("exceljs");
+  const r = await fetch(`${base}/supply/report.xlsx?month=${t.slice(0, 7)}`, { headers: { Authorization: `Bearer ${adminToken}` } });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(Buffer.from(await r.arrayBuffer()));
+  const ws = wb.worksheets[0];
+  assert.equal(ws.getRow(5).getCell(4).value, "12 × PET 12oz Cup, 10 × PET 12oz Flat Lid");
+  assert.equal(ws.getRow(6).getCell(5).value, 176);
+
+  assert.equal((await boss("DELETE", `/supply/payments/${pay.data.id}`)).status, 204);
+  assert.equal(await balance(), before);
+  assert.equal((await boss("POST", `/supply/orders/${order.data.id}/undo-delivery`)).status, 200);
+  assert.equal(await stockOf(cup.id), start);
+  assert.equal((await get()).shops[0].owed, 0);
+  assert.equal((await boss("DELETE", `/supply/shops/${shop.data.id}`)).status, 400, "has orders");
+});
+
 // ---------- security ----------
 
 test("security: safety headers on pages and API, no cross-site API access", async () => {
