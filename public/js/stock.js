@@ -7,7 +7,7 @@ const REASON_LABELS = {
   in: "Stock in", receive: "Received", return: "Returned", transfer_in: "Transfer in",
   out: "Used / sold", issue: "Issued to dept", staff_meal: "Staff meal", sampling: "Sampling", event: "Event", cleaning: "Cleaning use", transfer_out: "Transfer out",
   waste: "Wasted", spoilage: "Spoiled", breakage: "Broken", spillage: "Spilled", expired: "Expired", prep_loss: "Prep loss", complimentary: "Complimentary",
-  correction: "Correction", count: "Stock count", invoice: "Invoice received", initial: "Opening balance", adjust: "Adjusted",
+  correction: "Correction", count: "Stock count", invoice: "Invoice received", initial: "Opening balance", adjust: "Adjusted", supply: "Cup supply",
 };
 const TYPE_LABELS = { ingredient: "Ingredient", beverage: "Beverage", packaging: "Packaging", cleaning: "Cleaning material", stationery: "Stationery", equipment: "Equipment", resale: "Resale product", prep: "Prep (made in kitchen)" };
 

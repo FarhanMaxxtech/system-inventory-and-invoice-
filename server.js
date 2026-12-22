@@ -194,6 +194,7 @@ app.use("/api", require("./routes/ops"));
 app.use("/api", require("./routes/loyalty"));
 app.use("/api", require("./routes/eotm"));
 app.use("/api", require("./routes/cash"));
+app.use("/api", require("./routes/supply"));
 app.use("/api", require("./routes/admin"));
 
 // ---------- fallbacks ----------
