@@ -568,6 +568,58 @@ test("menu, versioned recipes, costing and prep batches", async () => {
   assert.equal(report.status, 200);
 });
 
+test("recipes from the stock list: pack sizes, missing prices and the cost record", async () => {
+  const post = async (p, body) => call("POST", p, { token: adminToken, body });
+  const get = async (p) => (await call("GET", p, { token: adminToken })).data;
+  const tea = (await post("/items", { name: "Costed tea mix 1kg", unit: "pack", cat: "Test costing", qty: 5 })).data;
+  const cup = (await post("/items", { name: "Costed cup", unit: "pcs", cat: "Test costing", qty: 100, avg_cost: 0.2 })).data;
+  const drink = (await post("/menu/items", { name: "Costed thai tea", price: 10 })).data;
+  const lines = [{ item_id: tea.id, qty: 25, in_recipe_unit: true }, { item_id: cup.id, qty: 1 }];
+
+  // Grams need a pack size first.
+  assert.equal((await post(`/recipes/menu/${drink.id}`, { lines })).status, 400);
+  const put = (items, token = adminToken) => call("PUT", "/recipes/ingredients", { token, body: { items } });
+  assert.equal((await put([{ id: tea.id, recipe_per_unit: 1000, recipe_unit: "g" }])).data.updated, 1);
+  assert.equal((await post(`/recipes/menu/${drink.id}`, { lines })).status, 201);
+
+  // The tea has no price: no cost is shown or recorded, and the missing item is named.
+  let row = (await get("/menu")).items.find((m) => m.id === drink.id);
+  assert.equal(row.cost, null);
+  assert.deepEqual(row.missing_prices, ["Costed tea mix 1kg"]);
+  assert.equal((await get(`/recipes/menu/${drink.id}`)).costs.length, 0);
+
+  // RM 40 for 1000 g: 25 g = RM 1.00, plus the cup.
+  await put([{ id: tea.id, price: 40 }]);
+  row = (await get("/menu")).items.find((m) => m.id === drink.id);
+  assert.equal(row.cost, 1.2);
+  assert.equal(row.cost_pct, 12);
+  let rec = await get(`/recipes/menu/${drink.id}`);
+  assert.deepEqual(rec.costs.map((c) => c.cost), [1.2]);
+  assert.equal(rec.current.lines[0].unit, "g");
+
+  // Saving the same price again records nothing; a delivery at a new price does.
+  await put([{ id: tea.id, price: 40 }]);
+  assert.equal((await post(`/items/${tea.id}/adjust`, { change: 5, reason: "in", unit_cost: 80 })).status, 200);
+  for (let i = 0; i < 40 && rec.costs.length < 2; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    rec = await get(`/recipes/menu/${drink.id}`);
+  }
+  assert.deepEqual(rec.costs.map((c) => c.cost), [1.7, 1.2], "average is now RM 60 a pack");
+
+  // A size in use can't be emptied, and staff can't set prices.
+  assert.equal((await put([{ id: tea.id, recipe_per_unit: null }])).status, 409);
+  assert.equal((await put([{ id: tea.id, price: 1 }], staffToken)).status, 403);
+
+  // A prep item that was never made into stock is costed from its own recipe, and a batch takes part of a pack.
+  const syrup = (await post("/items", { name: "Costed tea syrup", unit: "ml", cat: "Prep", item_type: "prep" })).data;
+  await post(`/recipes/prep/${syrup.id}`, { yield_qty: 1000, lines: [{ item_id: tea.id, qty: 100, in_recipe_unit: true }] });
+  await post(`/recipes/menu/${drink.id}`, { lines: [{ item_id: syrup.id, qty: 500 }] });
+  assert.equal((await get("/menu")).items.find((m) => m.id === drink.id).cost, 3);
+  const made = await post(`/prep/${syrup.id}/produce`, { batches: 1 });
+  assert.equal(made.data.avg_cost, 0.006);
+  assert.equal((await get("/items")).find((i) => i.id === tea.id).qty, 9.9);
+});
+
 // ---------- stage 4: staff and payroll ----------
 
 test("statutory calculations follow the official bands", async () => {

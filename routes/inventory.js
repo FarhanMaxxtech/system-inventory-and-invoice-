@@ -5,6 +5,7 @@ const {
   HttpError, text, textOrNull, parseNumber, parseDate, round2, can, requirePerm, audit, getSettings, idParam,
 } = require("../lib/core");
 const { moveStock, ALL_REASONS, IN_REASONS, WASTE_REASONS, ITEM_COLUMNS } = require("../lib/stock");
+const { recordCostsLater } = require("../lib/recipes");
 
 const router = express.Router();
 const EXPIRY_WARNING_DAYS = Number(process.env.EXPIRY_WARNING_DAYS) || 14;
@@ -149,6 +150,7 @@ router.put("/items/:id", requirePerm("items.edit"), async (req, res) => {
     const { rows } = await db.query(`SELECT ${ITEM_COLUMNS} FROM items WHERE id = $1`, [id]);
     return rows[0];
   });
+  if (item.avg_cost !== undefined) recordCostsLater(`Price of ${updated.name} changed`, req.user.username);
   res.json(hideCosts(req, updated));
 });
 
@@ -190,6 +192,7 @@ router.post("/items/:id/adjust", requirePerm("stock.move"), async (req, res) => 
       department: text(b.department) || null, batch: text(b.batch) || null, exp: parseDate(b.exp, "exp") || null,
     })
   );
+  if (unitCost !== undefined) recordCostsLater(`${updated.name} came in at a new price`, req.user.username);
   res.json(hideCosts(req, updated));
 });
 

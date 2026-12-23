@@ -47,7 +47,11 @@ It grew out of the CCROW inventory app and keeps all of its data. It is being bu
 - **Costing**: cost per serving from the ingredients' average cost, food cost %, margin, a suggested price at the
   target food cost % (Settings), and flags when an item is above target or its ingredients have gone up in price.
   Menu costing report with print/CSV.
-- **Prep batches**: "Make a batch" takes the ingredients out of stock and adds the prep item at its real cost.
+- **Ingredient prices**: the price of one stock unit and how much is in it (1 pack = 1000 g), so recipes can use g or ml.
+  A menu item shows no cost while any ingredient has no price; the missing ones are named.
+- **Cost record**: every change in a menu item's cost is kept with the date, the selling price then and the reason
+  (recipe saved, price edited, delivery or invoice at a new price).
+- **Prep batches** (making a syrup or sauce into stock) are in the API only; the Recipes page shows menu items.
 
 **Stage 4: staff and Malaysian payroll**
 

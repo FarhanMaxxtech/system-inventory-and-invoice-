@@ -579,20 +579,22 @@ Object.assign(REPORTS, {
     title: "Menu costing & margins (recommended prices)",
     perm: "costs.view",
     async run() {
-      const { currentRecipe } = require("../lib/recipes");
+      const { recipeBook } = require("../lib/recipes");
       const target = Number((await getSettings()).target_food_cost_pct) || 30;
       const { rows: items } = await pool.query(
         "SELECT m.id, m.name, m.price, COALESCE(c.name, 'Other') AS category FROM menu_items m LEFT JOIN menu_categories c ON c.id = m.category_id WHERE m.active ORDER BY c.sort, c.name, m.name"
       );
       const rows = [];
+      const book = await recipeBook(pool);
       for (const it of items) {
-        const r = await currentRecipe(pool, "menu", it.id);
+        const found = book.get("menu", it.id);
+        const r = found && !found.missing.length ? found : null; // an incomplete cost would look too cheap
         const cost = r ? round2(r.unit_cost) : null;
         const costNew = r ? round2(r.unit_cost_at_last_price) : null;
         rows.push({
           category: it.category, item: it.name, price: it.price, cost, cost_pct: cost != null && it.price ? Math.round((cost / it.price) * 1000) / 10 : null,
           margin: cost != null ? round2(it.price - cost) : null, recommended: cost != null ? round2(cost / (target / 100)) : null,
-          cost_at_latest_prices: costNew, flag: !r ? "No recipe" : cost && costNew > cost * 1.05 ? "Ingredient prices went up" : cost / it.price > target / 100 ? `Over ${target}% target` : "",
+          cost_at_latest_prices: costNew, flag: !found ? "No recipe" : !r ? `No price for: ${found.missing.join(", ")}` : cost && costNew > cost * 1.05 ? "Ingredient prices went up" : cost / it.price > target / 100 ? `Over ${target}% target` : "",
         });
       }
       return {
