@@ -9,6 +9,7 @@ registerView("dashboard", {
   perm: "dashboard.view",
   async load(main) {
     const d = await api("/dashboard");
+    const money = can("reports.finance"); // bills, expenses and what is owed
     const tile = (value, labelText, href, cls = "") =>
       `<a class="tile ${cls}" ${href ? `href="${href}"` : ""}><span class="value">${esc(value)}</span><span class="label">${esc(labelText)}</span></a>`;
     const bars = (rows, key, labelKey) => {
@@ -32,8 +33,8 @@ registerView("dashboard", {
       ${attention(`
         ${tile(d.to_review, "Invoices to review", "#/invoices", d.to_review ? "warn" : "")}
         ${tile(d.to_approve, "Invoices to approve", "#/invoices", d.to_approve ? "warn" : "")}
-        ${tile(fmtMoney(d.overdue_total, 0), `Overdue bills (${d.overdue_count})`, "#/reports/payables_ageing", d.overdue_count ? "bad" : "")}
-        ${tile(fmtMoney(d.due_7d, 0), "Due in next 7 days", "#/reports/payables_ageing")}
+        ${!money ? "" : tile(fmtMoney(d.overdue_total, 0), `Overdue bills (${d.overdue_count})`, "#/reports/payables_ageing", d.overdue_count ? "bad" : "")}
+        ${!money ? "" : tile(fmtMoney(d.due_7d, 0), "Due in next 7 days", "#/reports/payables_ageing")}
         ${tile(d.out_of_stock, "Out of stock", "#/stock", d.out_of_stock ? "bad" : "")}
         ${tile(d.low_stock, "Low stock", "#/reports/low_stock", d.low_stock ? "warn" : "")}
         ${tile(d.counts_to_approve, "Stock counts to approve", "#/counts", d.counts_to_approve ? "warn" : "")}
@@ -52,20 +53,20 @@ registerView("dashboard", {
         ${tile(d.missing_clockouts, "Missing clock-outs", "#/staff/attendance", d.missing_clockouts ? "warn" : "")}`)}
       <h2 class="section">This month</h2>
       <div class="summary">
-        ${tile(fmtMoney(d.expenses_mtd, 0), "Expenses posted", "#/reports/expenses_by_category")}
+        ${!money ? "" : tile(fmtMoney(d.expenses_mtd, 0), "Expenses posted", "#/reports/expenses_by_category")}
         ${tile(fmtMoney(d.wastage_mtd, 0), `Wastage (${d.wastage_entries} entries)`, "#/reports/wastage", d.wastage_mtd > 0 ? "warn" : "")}
-        ${tile(fmtMoney(d.unpaid_total, 0), `Unpaid supplier bills (${d.unpaid_count})`, "#/reports/payables_ageing")}
+        ${!money ? "" : tile(fmtMoney(d.unpaid_total, 0), `Unpaid supplier bills (${d.unpaid_count})`, "#/reports/payables_ageing")}
         ${tile(fmtMoney(d.stock_value, 0), "Stock value now", "#/reports/stock_on_hand")}
         ${tile(fmtMoney(d.near_expiry_value, 0), `Expiring within ${d.expiry_warning_days} days (${d.near_expiry_items} items)`, "#/reports/expiry", d.near_expiry_items ? "warn" : "")}
       </div>
       ${d.items_without_cost ? `<p class="note">${d.items_without_cost} items have no cost yet, so stock value is incomplete. Costs fill in automatically when invoices are posted, or add them on the Stock page.</p>` : ""}
       <div class="grid2">
-        <div class="card"><h3>Expenses by category (this month)</h3>${bars(d.expenses_by_category, "total", "category")}</div>
+        ${money ? `<div class="card"><h3>Expenses by category (this month)</h3>${bars(d.expenses_by_category, "total", "category")}</div>` : ""}
         <div class="card"><h3>Most wasted (this month)</h3>${bars(d.top_waste.map((w) => ({ ...w, value: w.value || 0 })), "value", "item_name")}</div>
       </div>
       <div class="card section"><h3>Last 6 months</h3>
-        <table><thead><tr><th>Month</th><th class="num">Expenses</th><th class="num">Wastage</th></tr></thead>
-        <tbody>${d.monthly.map((m) => `<tr><td>${monthName(m.month)}</td><td class="num">${fmtMoney(m.expenses, 0)}</td><td class="num">${fmtMoney(m.wastage, 0)}</td></tr>`).join("")}</tbody></table>
+        <table><thead><tr><th>Month</th>${money ? `<th class="num">Expenses</th>` : ""}<th class="num">Wastage</th></tr></thead>
+        <tbody>${d.monthly.map((m) => `<tr><td>${monthName(m.month)}</td>${money ? `<td class="num">${fmtMoney(m.expenses, 0)}</td>` : ""}<td class="num">${fmtMoney(m.wastage, 0)}</td></tr>`).join("")}</tbody></table>
       </div>`;
   },
 });

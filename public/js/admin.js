@@ -2,14 +2,10 @@
 // Users & roles, audit log and settings.
 
 const ROLE_HELP = {
-  admin: "Everything, including users, settings and the audit log.",
-  manager: "Stock, counts approval, purchase orders and deliveries approval, invoices approval, suppliers, cash flow entries, reports.",
-  storekeeper: "Stock in/out, items, counts, suppliers, purchase orders, receiving deliveries, invoice entry.",
-  finance: "Invoices, approvals, payments, suppliers (incl. bank), cash flow (incl. ticking against the bank statement), reports.",
-  hr: "Stock in/out for now. Staff & payroll screens come in a later stage.",
-  cashier: "Stock in/out only.",
-  kitchen: "Stock in/out and wastage only. No costs or finance.",
-  staff: "Stock in/out only (older accounts).",
+  admin: "Everything.",
+  manager: "Everything except finance and payments: no payroll or salaries, supplier or shop payments, expense reports, cash flow or audit log. Can add and change supervisor and staff logins only.",
+  supervisor: "Stock and stock counts, uploading invoices, cash flow, daily checklists, the schedule, and their own leave.",
+  staff: "The schedule, asking for leave, and their own leave balance.",
 };
 
 registerView("users", {
@@ -20,6 +16,8 @@ registerView("users", {
   perm: "users.manage",
   async load(main) {
     const [users, roles] = await Promise.all([api("/users"), api("/meta/roles")]);
+    // A manager only gets supervisor and staff logins; the server checks this too.
+    const mayManage = (role) => state.user.role === "admin" || ["supervisor", "staff"].includes(role);
     main.innerHTML = `<div class="page-head"><h1>Users</h1><span class="spacer"></span><button class="btn primary" id="add-user">+ Add user</button></div>
       ${tableHtml(
         [["name_html", "User", "html"], ["role_txt", "Role"], ["status", "Status", "html"], ["last_login_at", "Last login", "datetime"], ["act", "", "html"]],
@@ -28,11 +26,11 @@ registerView("users", {
           name_html: `<strong>${esc(u.username)}</strong>${u.full_name ? `<div class="sub">${esc(u.full_name)}</div>` : ""}`,
           role_txt: roles[u.role] || u.role,
           status: u.active ? badge("Active", "ok") : badge("Switched off"),
-          act: u.id === state.user.id ? '<span class="muted">you</span>' : `<button class="btn small" data-edit="${u.id}">Edit</button>`,
+          act: u.id === state.user.id ? '<span class="muted">you</span>' : !mayManage(u.role) ? "" : `<button class="btn small" data-edit="${u.id}">Edit</button>`,
         }))
       )}
       <div class="card section"><h3>What each role can do</h3><dl class="facts">${Object.entries(roles).map(([k, v]) => `<dt>${esc(v)}</dt><dd>${esc(ROLE_HELP[k] || "")}</dd>`).join("")}</dl></div>`;
-    const roleOpts = (sel) => options(Object.entries(roles), sel);
+    const roleOpts = (sel) => options(Object.entries(roles).filter(([k]) => mayManage(k)), sel);
     $("#add-user").addEventListener("click", () =>
       openDialog({
         title: "Add user",
@@ -149,12 +147,15 @@ registerView("settings", {
   async load(main, [tab]) {
     if (tab && SETTINGS_SECTIONS.some(([k]) => k === tab)) settingsTab.tab = tab;
     const s = await api("/settings");
+    // Pay rules and cash flow settings are the owner's.
+    const sections = SETTINGS_SECTIONS.filter(([k]) => can("settings.finance") || !["staff", "cash"].includes(k));
+    if (!sections.some(([k]) => k === settingsTab.tab)) settingsTab.tab = "general";
     const w = s.eotm_weights || {};
     const section = (key, title, intro, body) =>
-      `<section class="card settings-section" data-section="${key}" ${settingsTab.tab === key ? "" : "hidden"}>
+      !sections.some(([k]) => k === key) ? "" : `<section class="card settings-section" data-section="${key}" ${settingsTab.tab === key ? "" : "hidden"}>
         <h2>${title}</h2>${intro ? `<p class="muted intro">${intro}</p>` : ""}<div class="fields">${body}</div></section>`;
     main.innerHTML = `<div class="page-head"><h1>Settings</h1></div>
-      <div class="chips" id="set-tabs">${SETTINGS_SECTIONS.map(([k, l]) => `<button type="button" class="chip ${settingsTab.tab === k ? "active" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>
+      <div class="chips" id="set-tabs">${sections.map(([k, l]) => `<button type="button" class="chip ${settingsTab.tab === k ? "active" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>
       <form id="set-form" class="settings-form">
         ${section("general", "Business details", "Shown on the login screen, payslips and printed documents.", `
           ${setField("Business name", textIn("company_name", s.company_name, "Cheevit Cheeva"))}
@@ -246,17 +247,17 @@ registerView("settings", {
             po_approval_limit: f.po_approval_limit.value,
             grn_price_variance_pct: f.grn_price_variance_pct.value,
             company_address: f.company_address.value,
-            employer_epf_no: f.employer_epf_no.value,
-            employer_socso_no: f.employer_socso_no.value,
-            employer_tax_no: f.employer_tax_no.value,
-            min_wage_monthly: f.min_wage_monthly.value,
-            min_wage_hourly: f.min_wage_hourly.value,
-            max_ot_hours_month: f.max_ot_hours_month.value,
-            late_grace_mins: f.late_grace_mins.value,
+            employer_epf_no: f.employer_epf_no?.value,
+            employer_socso_no: f.employer_socso_no?.value,
+            employer_tax_no: f.employer_tax_no?.value,
+            min_wage_monthly: f.min_wage_monthly?.value,
+            min_wage_hourly: f.min_wage_hourly?.value,
+            max_ot_hours_month: f.max_ot_hours_month?.value,
+            late_grace_mins: f.late_grace_mins?.value,
             expense_categories: listValues("expense_categories"),
             departments: listValues("departments"),
-            cash_hold_limit: f.cash_hold_limit.value,
-            cash_bankin_step: f.cash_bankin_step.value,
+            cash_hold_limit: f.cash_hold_limit?.value,
+            cash_bankin_step: f.cash_bankin_step?.value,
             cash_in_categories: listValues("cash_in_categories"),
             cash_out_categories: listValues("cash_out_categories"),
             eotm_weights: Object.fromEntries(["attendance", "service", "teamwork", "quality", "productivity", "initiative", "manager"].map((k) => [k, f[`w_${k}`].value])),

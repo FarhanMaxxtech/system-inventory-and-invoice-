@@ -46,6 +46,9 @@ router.post(
 router.get("/documents/:id", requirePerm("invoices.view"), async (req, res) => {
   const { rows } = await pool.query("SELECT filename, mime, data FROM documents WHERE id = $1 AND employee_id IS NULL", [idParam(req.params.id)]);
   if (!rows.length) throw new HttpError(404, "File not found");
+  if (!can(req.user.role, "payments.view") && (await pool.query("SELECT 1 FROM payments WHERE document_id = $1", [idParam(req.params.id)])).rows.length) {
+    throw new HttpError(403, "You don't have access to payment slips");
+  }
   res.set("Content-Type", rows[0].mime);
   res.set("Content-Disposition", `inline; filename="${encodeURIComponent(rows[0].filename)}"`);
   res.set("Cache-Control", "private, max-age=3600");
@@ -182,6 +185,14 @@ function decorate(row) {
   return { ...row, balance, payment_status, overdue: !!overdue };
 }
 
+// What has been paid and what is still owed is only for people who may see payments.
+function hidePayments(req, inv) {
+  if (can(req.user.role, "payments.view")) return inv;
+  const { paid, balance, payment_status, overdue, payments, ...rest } = inv;
+  if (payments) rest.documents = rest.documents.filter((d) => !payments.some((p) => p.document_id === d.id));
+  return rest;
+}
+
 async function loadInvoice(db, req, id) {
   const { rows } = await db.query(`SELECT v.*, ${PAID_SQL} AS paid FROM invoices v WHERE v.id = $1`, [id]);
   if (!rows.length) throw new HttpError(404, "Invoice not found");
@@ -295,6 +306,7 @@ router.get("/invoices", requirePerm("invoices.view"), async (req, res) => {
      ORDER BY COALESCE(v.invoice_date, v.created_at::date) DESC, v.id DESC LIMIT 500`,
     params
   );
+  if (!can(req.user.role, "payments.view")) return res.json(rows.map((r) => hidePayments(req, decorate(r))));
   let list = rows.map(decorate);
   if (q.payment === "unpaid") list = list.filter((r) => r.payment_status === "unpaid" || r.payment_status === "partial");
   if (q.payment === "overdue") list = list.filter((r) => r.overdue);
@@ -302,7 +314,7 @@ router.get("/invoices", requirePerm("invoices.view"), async (req, res) => {
 });
 
 router.get("/invoices/:id", requirePerm("invoices.view"), async (req, res) => {
-  res.json(await loadInvoice(pool, req, idParam(req.params.id)));
+  res.json(hidePayments(req, await loadInvoice(pool, req, idParam(req.params.id))));
 });
 
 // Suggest stock items for invoice line descriptions (saved supplier wording first, then name similarity).
@@ -359,7 +371,7 @@ router.post("/invoices", requirePerm("invoices.edit"), async (req, res) => {
     await audit(db, req.user, "invoice.create", "invoice", id, { supplier: h.supplier_name, invoice_no: h.invoice_no, total: h.total, ocr_confidence: h.ocr_confidence });
     return loadInvoice(db, req, id);
   });
-  res.status(201).json(inv);
+  res.status(201).json(hidePayments(req, inv));
 });
 
 router.put("/invoices/:id", requirePerm("invoices.edit"), async (req, res) => {
@@ -402,7 +414,7 @@ router.put("/invoices/:id", requirePerm("invoices.edit"), async (req, res) => {
     await audit(db, req.user, "invoice.update", "invoice", id, changes);
     return loadInvoice(db, req, id);
   });
-  res.json(inv);
+  res.json(hidePayments(req, inv));
 });
 
 // Checked by a person: move to approval.
@@ -417,7 +429,7 @@ router.post("/invoices/:id/submit", requirePerm("invoices.edit"), async (req, re
     await audit(db, req.user, "invoice.verify", "invoice", id);
     return loadInvoice(db, req, id);
   });
-  res.json(inv);
+  res.json(hidePayments(req, inv));
 });
 
 // Approve and post: creates the payable and, when chosen, the stock receipts.
@@ -473,7 +485,7 @@ router.post("/invoices/:id/approve", requirePerm("invoices.approve"), async (req
     return loadInvoice(db, req, id);
   });
   recordCostsLater(`Invoice ${inv.invoice_no || "#" + id} approved`, req.user.username);
-  res.json(inv);
+  res.json(hidePayments(req, inv));
 });
 
 router.post("/invoices/:id/reject", requirePerm("invoices.approve"), async (req, res) => {
@@ -526,7 +538,7 @@ router.post("/invoices/:id/void", requirePerm("invoices.approve"), async (req, r
     await audit(db, req.user, "invoice.void", "invoice", id, { reason });
     return loadInvoice(db, req, id);
   });
-  res.json(inv);
+  res.json(hidePayments(req, inv));
 });
 
 // ---------- payments ----------
@@ -552,7 +564,7 @@ router.post("/invoices/:id/payments", requirePerm("payments.edit"), async (req, 
     await audit(db, req.user, "payment.create", "invoice", id, { amount, method, paid_on: paidOn });
     return loadInvoice(db, req, id);
   });
-  res.status(201).json(inv);
+  res.status(201).json(hidePayments(req, inv));
 });
 
 router.delete("/payments/:id", requirePerm("payments.edit"), async (req, res) => {

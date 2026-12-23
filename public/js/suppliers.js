@@ -17,7 +17,7 @@ registerView("suppliers", {
       const rows = list.filter((s) => `${s.name} ${s.contact_person || ""} ${s.phone || ""}`.toLowerCase().includes(q.toLowerCase()));
       $("#sup-table").innerHTML = tableHtml(
         [["name_html", "Supplier", "html"], ["contact", "Contact"], ["payment_terms_days", "Terms (days)", "num"], ["item_count", "Items", "num"],
-          ["total_spend", "Total spend", "money"], ["balance", "Owed", "money"]],
+          ...(can("payments.view") ? [["total_spend", "Total spend", "money"], ["balance", "Owed", "money"]] : [])],
         rows.map((s) => ({
           ...s,
           name_html: `<a href="#/suppliers/${s.id}">${esc(s.name)}</a>${s.active ? "" : " " + badge("Inactive")}`,
@@ -68,7 +68,7 @@ async function loadSupplier(main, id) {
       pos.map((p) => ({ ...p, link: `<a href="#/purchasing/po/${p.id}">${esc(p.po_no)}</a>`, st: poBadge(p) }))
     )}` : ""}
     ${can("invoices.view") ? `<h2 class="section">Invoices</h2>${tableHtml(
-      [["link", "Invoice", "html"], ["invoice_date", "Date", "date"], ["status", "Status", null, invoiceStatusText], ["total", "Total", "money"], ["balance", "Balance", "money"]],
+      [["link", "Invoice", "html"], ["invoice_date", "Date", "date"], ["status", "Status", null, invoiceStatusText], ["total", "Total", "money"], ...(can("payments.view") ? [["balance", "Balance", "money"]] : [])],
       invoices.map((v) => ({ ...v, link: `<a href="#/invoices/${v.id}">${esc(v.invoice_no || "#" + v.id)}</a>` })),
       { empty: "No invoices yet." }
     )}` : ""}`;
@@ -90,7 +90,7 @@ function supplierDialog(s = null) {
         <label>SST no / TIN <input name="tax_no" value="${esc(v.tax_no || "")}" /></label>
         <label>Delivery days <input name="delivery_days" value="${esc(v.delivery_days || "")}" placeholder="e.g. Mon, Thu" /></label></div>
       <div class="row"><label>Minimum order (RM) <input name="min_order" type="number" min="0" step="0.01" value="${v.min_order ?? ""}" /></label>
-        ${can("suppliers.bank") ? `<label>Bank details (finance only) <input name="bank_details" value="${esc(v.bank_details || "")}" /></label>` : "<span></span>"}</div>
+        ${can("suppliers.bank") ? `<label>Bank details (owner only) <input name="bank_details" value="${esc(v.bank_details || "")}" /></label>` : "<span></span>"}</div>
       <label>Notes (contracts, certificates, price agreements) <textarea name="notes" rows="2">${esc(v.notes || "")}</textarea></label>
       ${s ? `<label class="check"><input type="checkbox" name="active" ${v.active ? "checked" : ""} /> Active supplier</label>` : ""}`,
     onSubmit: async (form) => {

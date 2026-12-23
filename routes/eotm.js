@@ -261,7 +261,7 @@ async function myEmp(req) {
   return rows[0];
 }
 
-router.get("/me/eotm", async (req, res) => {
+router.get("/me/eotm", requirePerm("me.more"), async (req, res) => {
   const { rows: me } = await pool.query("SELECT * FROM employees WHERE user_id = $1", [req.user.sub]);
   const { rows: winners } = await pool.query(
     `SELECT p.period, p.announcement, coalesce(e.preferred_name, e.full_name) AS winner FROM eotm_periods p JOIN employees e ON e.id = p.winner_employee_id
@@ -281,7 +281,7 @@ router.get("/me/eotm", async (req, res) => {
   res.json({ winners, scores, colleagues, categories: CATS, month, my_nomination: mine[0] || null });
 });
 
-router.post("/me/eotm/nominate", async (req, res) => {
+router.post("/me/eotm/nominate", requirePerm("me.more"), async (req, res) => {
   const me = await myEmp(req);
   const nominee = Number(req.body?.nominee_id);
   const reason = text(req.body?.reason);
@@ -294,7 +294,7 @@ router.post("/me/eotm/nominate", async (req, res) => {
   res.status(201).json(rows[0]);
 });
 
-router.post("/me/eotm/:scoreId/correction", async (req, res) => {
+router.post("/me/eotm/:scoreId/correction", requirePerm("me.more"), async (req, res) => {
   const me = await myEmp(req);
   const t = text(req.body?.text);
   if (!t) throw new HttpError(400, "Say what is wrong");

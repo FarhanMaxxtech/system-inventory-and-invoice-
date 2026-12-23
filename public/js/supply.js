@@ -17,6 +17,7 @@ const termText = (s) => (s.terms_days ? `within ${s.terms_days} days` : "on deli
 function supplyBadge(o) {
   if (o.cancelled) return badge("Cancelled");
   if (!o.delivered_on) return badge("To deliver", "warn");
+  if (!can("supply.pay")) return badge("Delivered", "ok"); // payments are the owner's
   if (o.left <= 0) return badge("Paid", "ok");
   if (o.late) return badge("Late", "bad");
   return badge(o.left < o.total ? "Part paid" : "Not paid", "warn");
@@ -259,23 +260,23 @@ supplyView("supply", "Cup supply", () => {
   ].filter(Boolean);
   return `${steps.length ? `<p class="note">To start: ${steps.join(", then ")}.</p>` : ""}
     <div class="cash-buttons two">${supplyBtn("supply.edit", "order", "+ New order", "primary")}${supplyBtn("supply.pay", "pay", "Payment received", "in")}</div>
-    <div class="money-cards three">
-      <div class="card money-card"><span class="muted">Shops owe us</span><span class="money-big">${fmtMoney(sumOf(owing, (s) => s.owed))}</span>${late ? `<span class="neg">${fmtMoney(late)} is late</span>` : `<span class="muted">Nothing late</span>`}</div>
+    <div class="money-cards ${can("supply.pay") ? "three" : ""}">
+      ${!can("supply.pay") ? "" : `<div class="card money-card"><span class="muted">Shops owe us</span><span class="money-big">${fmtMoney(sumOf(owing, (s) => s.owed))}</span>${late ? `<span class="neg">${fmtMoney(late)} is late</span>` : `<span class="muted">Nothing late</span>`}</div>`}
       <div class="card money-card"><span class="muted">Orders to deliver</span><span class="money-big">${waiting.length}</span><span class="muted">${cupCount(sumOf(waiting, cupsIn))}</span></div>
       <div class="card money-card"><span class="muted">Delivered this month</span><span class="money-big">${fmtMoney(sumOf(done, (o) => o.total))}</span><span class="muted">${cupCount(sumOf(done, cupsIn))}</span></div>
     </div>
     <div class="grid2 top">
       <section><h2 class="section">To deliver</h2><div class="card rows">${waiting.map((o) => `<div class="acc-row"><div><a href="#/supplyorders/${o.id}"><strong>${esc(supplyShop(o.shop_id).name)}</strong></a> <span class="muted">${esc(o.no)}</span>
         <div class="sub"><span class="${o.due_date < supply.d.today ? "neg" : ""}">${fmtDate(o.due_date)}</span> · ${esc(cupsText(o))}</div></div>${supplyBtn("supply.edit", "deliver", "Delivered", "small", o.id)}</div>`).join("") || `<p class="empty">Nothing waiting.</p>`}</div></section>
-      <section><h2 class="section">Who owes us</h2><div class="card rows">${owing.map((s) => `<div class="acc-row"><div><a href="#/supplyshops/${s.id}"><strong>${esc(s.name)}</strong></a> ${s.late ? badge("Late", "bad") : ""}
-        <div class="sub">Pays ${termText(s)}</div></div><strong class="nowrap">${fmtMoney(s.owed)}</strong></div>`).join("") || `<p class="empty">Nobody owes anything.</p>`}</div></section>
+      ${!can("supply.pay") ? "" : `<section><h2 class="section">Who owes us</h2><div class="card rows">${owing.map((s) => `<div class="acc-row"><div><a href="#/supplyshops/${s.id}"><strong>${esc(s.name)}</strong></a> ${s.late ? badge("Late", "bad") : ""}
+        <div class="sub">Pays ${termText(s)}</div></div><strong class="nowrap">${fmtMoney(s.owed)}</strong></div>`).join("") || `<p class="empty">Nobody owes anything.</p>`}</div></section>`}
     </div>`;
 });
 
 supplyView("supplyorders", "Orders", (id) => {
   if (id) return supplyOrderPage(supplyOrder(id));
   const tests = { all: () => true, todo: (o) => !o.delivered_on && !o.cancelled, unpaid: (o) => o.left > 0, paid: (o) => o.delivered_on && o.left <= 0 };
-  return `<div class="toolbar"><div class="chips">${[["all", "All"], ["todo", "To deliver"], ["unpaid", "Not paid"], ["paid", "Paid"]].map(([k, l]) => `<button class="chip ${supply.filter === k ? "active" : ""}" data-supply="filter" data-id="${k}">${l}</button>`).join("")}</div>
+  return `<div class="toolbar"><div class="chips">${[["all", "All"], ["todo", "To deliver"], ...(can("supply.pay") ? [["unpaid", "Not paid"], ["paid", "Paid"]] : [])].map(([k, l]) => `<button class="chip ${supply.filter === k ? "active" : ""}" data-supply="filter" data-id="${k}">${l}</button>`).join("")}</div>
       <span class="spacer"></span>${supplyBtn("supply.edit", "order", "+ New order", "primary")}</div>
     ${supplyOrders(supply.d.orders.filter(tests[supply.filter]), "No orders here.")}`;
 });
@@ -306,9 +307,9 @@ supplyView("supplyshops", "Shops", (id) => {
   if (id) return supplyShopPage(supplyShop(id));
   const { shops, orders } = supply.d;
   return `<div class="toolbar"><span class="muted">The shops that buy cups from us</span><span class="spacer"></span>${supplyBtn("supply.prices", "shop", "+ Add shop", "primary")}</div>
-    ${!shops.length ? `<div class="table-wrap"><p class="empty">No shops yet.</p></div>` : `<div class="table-wrap supply-table"><table><thead><tr><th>Shop</th><th>Pays</th><th class="num hide-sm">Orders</th><th class="num">Owes us</th></tr></thead>
+    ${!shops.length ? `<div class="table-wrap"><p class="empty">No shops yet.</p></div>` : `<div class="table-wrap supply-table"><table><thead><tr><th>Shop</th><th>Pays</th><th class="num hide-sm">Orders</th>${can("supply.pay") ? `<th class="num">Owes us</th>` : ""}</tr></thead>
     <tbody>${shops.map((s) => `<tr class="clickable" data-open="#/supplyshops/${s.id}"><td><a class="link item-name" href="#/supplyshops/${s.id}">${esc(s.name)}</a><div class="sub">${esc(s.contact || "")}</div></td><td>${termText(s)}</td>
-      <td class="num hide-sm">${orders.filter((o) => o.shop_id === s.id && !o.cancelled).length}</td><td class="num"><strong>${fmtMoney(s.owed)}</strong>${s.late ? `<div class="sub neg">late</div>` : ""}</td></tr>`).join("")}</tbody></table></div>`}`;
+      <td class="num hide-sm">${orders.filter((o) => o.shop_id === s.id && !o.cancelled).length}</td>${can("supply.pay") ? `<td class="num"><strong>${fmtMoney(s.owed)}</strong>${s.late ? `<div class="sub neg">late</div>` : ""}</td>` : ""}</tr>`).join("")}</tbody></table></div>`}`;
 });
 
 function supplyShopPage(s) {
@@ -317,11 +318,11 @@ function supplyShopPage(s) {
   const pays = payments.filter((p) => p.shop_id === s.id);
   return `<div class="page-head"><a class="btn ghost small" href="#/supplyshops">← Shops</a><h1>${esc(s.name)}</h1><span class="spacer"></span>
       ${supplyBtn("supply.prices", "shop", "Change", "", s.id)}${s.owed > 0 ? supplyBtn("supply.pay", "pay", "Payment received", "", s.id) : ""}${supplyBtn("supply.edit", "order", "+ New order", "primary", s.id)}</div>
-    <div class="money-cards"><div class="card money-card"><span class="muted">Owes us</span><span class="money-big">${fmtMoney(s.owed)}</span>${s.late ? `<span class="neg">${fmtMoney(s.late)} is late</span>` : `<span class="muted">Nothing late</span>`}</div>
+    <div class="money-cards">${!can("supply.pay") ? "" : `<div class="card money-card"><span class="muted">Owes us</span><span class="money-big">${fmtMoney(s.owed)}</span>${s.late ? `<span class="neg">${fmtMoney(s.late)} is late</span>` : `<span class="muted">Nothing late</span>`}</div>`}
       <div class="card money-card"><span class="muted">Pays</span><span class="money-mid">${termText(s)}</span><span class="muted">${esc([s.contact, s.address].filter(Boolean).join(" · "))}</span></div></div>
     <h2 class="section">Orders</h2>${supplyOrders(orders.filter((o) => o.shop_id === s.id), "No orders yet.")}
-    <div class="grid2 top"><section><h2 class="section">Payments</h2><div class="card rows">${pays.map((p) => `<div class="acc-row"><div>${fmtDate(p.paid_on)}<div class="sub">${p.account ? `Into ${esc(p.account)} · ` : ""}${esc(p.created_by || "")}</div></div>
-        <span class="nowrap"><strong class="pos">${fmtMoney(p.amount)}</strong> ${p.document_id && can("cash.view") ? `<button class="btn ghost small" data-supply="slip" data-id="${p.document_id}">Slip</button>` : ""}${supplyBtn("supply.pay", "unpay", "Delete", "ghost small danger", p.id)}</span></div>`).join("") || `<p class="empty">No payments yet.</p>`}</div></section>
+    <div class="grid2 top">${!can("supply.pay") ? "" : `<section><h2 class="section">Payments</h2><div class="card rows">${pays.map((p) => `<div class="acc-row"><div>${fmtDate(p.paid_on)}<div class="sub">${p.account ? `Into ${esc(p.account)} · ` : ""}${esc(p.created_by || "")}</div></div>
+        <span class="nowrap"><strong class="pos">${fmtMoney(p.amount)}</strong> ${p.document_id && can("cash.view") ? `<button class="btn ghost small" data-supply="slip" data-id="${p.document_id}">Slip</button>` : ""}${supplyBtn("supply.pay", "unpay", "Delete", "ghost small danger", p.id)}</span></div>`).join("") || `<p class="empty">No payments yet.</p>`}</div></section>`}
       <section><h2 class="section">Prices for this shop</h2><div class="card rows">${products.filter((c) => c.active).map((c) => `<div class="acc-row"><span>${esc(c.name)}</span><span class="nowrap">${s.prices[c.id] != null ? badge("Special", "ok") + " " : ""}<strong>${fmtMoney(cupPrice(s, c)) || "No price yet"}</strong></span></div>`).join("")}</div></section></div>`;
 }
 
@@ -350,15 +351,15 @@ supplyView("supplyreport", "Monthly report", () => {
     c.qty += l.qty;
     c.sales += l.qty * l.price;
   }
-  const line = (name, l, p, b = (x) => x) => `<tr><td>${b(name)}</td><td class="num">${b(fmtNum(sumOf(l, cupsIn)))}</td><td class="num">${b(fmtMoney(sumOf(l, (o) => o.total)))}</td><td class="num hide-sm">${b(money(earned(l)))}</td><td class="num">${b(fmtMoney(p))}</td></tr>`;
+  const line = (name, l, p, b = (x) => x) => `<tr><td>${b(name)}</td><td class="num">${b(fmtNum(sumOf(l, cupsIn)))}</td><td class="num">${b(fmtMoney(sumOf(l, (o) => o.total)))}</td><td class="num hide-sm">${b(money(earned(l)))}</td>${can("supply.pay") ? `<td class="num">${b(fmtMoney(p))}</td>` : ""}</tr>`;
   const next = shiftMonth(supply.month, 1);
   return `<div class="month-head"><h3>Cup supply report</h3><div class="month-pick"><button class="btn ghost small" data-supply="month" data-id="-1" aria-label="Previous month">‹</button><strong>${esc(monthLabel(supply.month))}</strong>
         <button class="btn ghost small" data-supply="month" data-id="1" aria-label="Next month" ${next > today().slice(0, 7) ? "disabled" : ""}>›</button></div>
       <div class="no-print"><button class="btn" data-supply="excel">Excel</button> <button class="btn" data-print>Print / PDF</button></div></div>
-    <h2 class="section">By shop</h2>${!rows.length ? `<div class="table-wrap"><p class="empty">Nothing this month.</p></div>` : `<div class="table-wrap supply-table"><table><thead><tr><th>Shop</th><th class="num">Qty</th><th class="num">Sales</th><th class="num hide-sm">We earn</th><th class="num">Paid to us</th></tr></thead>
+    <h2 class="section">By shop</h2>${!rows.length ? `<div class="table-wrap"><p class="empty">Nothing this month.</p></div>` : `<div class="table-wrap supply-table"><table><thead><tr><th>Shop</th><th class="num">Qty</th><th class="num">Sales</th><th class="num hide-sm">We earn</th>${can("supply.pay") ? `<th class="num">Paid to us</th>` : ""}</tr></thead>
       <tbody>${rows.map((r) => line(esc(r.s.name), r.l, r.paid)).join("")}</tbody><tfoot>${line("Total", list, sumOf(paid, (p) => p.amount), (x) => `<strong>${x}</strong>`)}</tfoot></table></div>`}
     ${cups.size ? `<h2 class="section">By cup</h2><div class="table-wrap supply-table"><table><thead><tr><th>Cup or lid</th><th class="num">Qty</th><th class="num">Sales</th></tr></thead><tbody>${[...cups.values()].map((c) => `<tr><td>${esc(c.name)}</td><td class="num">${fmtNum(c.qty)}</td><td class="num">${fmtMoney(c.sales)}</td></tr>`).join("")}</tbody></table></div>` : ""}
-    <p class="hint">Counted on the day the cups are delivered. "Paid to us" is money received this month, so it can include last month's cups.${earned(list) == null ? ` "We earn" shows — when a cup had no cost on the Stock page.` : ""}</p>`;
+    <p class="hint">Counted on the day the cups are delivered.${can("supply.pay") ? ` "Paid to us" is money received this month, so it can include last month's cups.` : ""}${earned(list) == null ? ` "We earn" shows — when a cup had no cost on the Stock page.` : ""}</p>`;
 });
 supplyActions.month = (n) => ((supply.month = shiftMonth(supply.month, Number(n))), route());
 supplyActions.excel = async () => downloadFile(`Cup supply ${monthLabel(supply.month)}.xlsx`, await api(`/supply/report.xlsx?month=${supply.month}`, { blob: true }));

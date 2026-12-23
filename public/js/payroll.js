@@ -37,7 +37,7 @@ async function runsPage(main) {
       runs.map((r) => ({ ...r, link: `<a href="#/payroll/run/${r.id}">${monthName(r.period)}</a>`, st: badge(...RUN_STATUS[r.status]), chk: r.checks ? badge(`${r.checks} to look at`, "warn") : "" })),
       { empty: "No payroll yet. Start with this month." }
     )}
-    <p class="muted small-print">How it works: start a month → check each payslip and add bonuses or deductions → a manager approves → finance locks it. Staff then see their payslip on "My work".
+    <p class="muted small-print">How it works: start a month → check each payslip and add bonuses or deductions → approve and lock it. Open a payslip to print it or save it as a PDF for the staff member.
     Only approved attendance and leave are used.</p>`;
   $("#new-run")?.addEventListener("click", () => {
     const def = today().slice(0, 7);

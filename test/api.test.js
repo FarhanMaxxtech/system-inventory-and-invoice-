@@ -33,6 +33,11 @@ async function call(method, p, { token, body } = {}) {
   return { status: res.status, data };
 }
 
+async function setRole(username, role) {
+  const u = (await call("GET", "/users", { token: adminToken })).data.find((x) => x.username === username);
+  assert.equal((await call("PUT", `/users/${u.id}`, { token: adminToken, body: { role } })).status, 200);
+}
+
 before(async () => {
   await pool.query("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
   // Stand-ins for Supabase's public API roles, so the lock-down can be checked.
@@ -79,8 +84,8 @@ test("seed data loads and summary counts it", async () => {
   assert.equal(s.out_of_stock, 4);
 });
 
-test("admin creates staff; staff can adjust stock but not edit items", async () => {
-  const u = await call("POST", "/users", { token: adminToken, body: { username: "anna", password: "pass1234" } });
+test("admin creates logins; a supervisor can move stock but not archive items, staff can't open stock", async () => {
+  const u = await call("POST", "/users", { token: adminToken, body: { username: "anna", password: "pass1234", role: "supervisor" } });
   assert.equal(u.status, 201);
   staffToken = (await call("POST", "/auth/login", { body: { username: "anna", password: "pass1234" } })).data.token;
 
@@ -92,12 +97,16 @@ test("admin creates staff; staff can adjust stock but not edit items", async () 
   const tooMuch = await call("POST", `/items/${item.id}/adjust`, { token: staffToken, body: { change: -99 } });
   assert.equal(tooMuch.status, 400);
 
-  assert.equal((await call("POST", "/items", { token: staffToken, body: { name: "X" } })).status, 403);
   assert.equal((await call("DELETE", `/items/${item.id}`, { token: staffToken })).status, 403);
 
   const hist = (await call("GET", "/movements", { token: adminToken })).data;
   assert.equal(hist[0].change, -2);
   assert.equal(hist[0].username, "anna");
+
+  // From here on anna is plain staff: no stock at all.
+  await setRole("anna", "staff");
+  for (const p of ["/items", "/summary", "/movements", "/export", "/suppliers"]) assert.equal((await call("GET", p, { token: staffToken })).status, 403, p);
+  assert.equal((await call("POST", `/items/${item.id}/adjust`, { token: staffToken, body: { change: -1 } })).status, 403);
 });
 
 test("item create, duplicate, edit, archive", async () => {
@@ -149,25 +158,25 @@ async function login(username, password) {
 
 let kitchenToken, storeToken, financeToken, supplierId, butterId;
 
-test("roles: new roles can be created and permissions are enforced", async () => {
-  for (const [u, role] of [["kit", "kitchen"], ["store", "storekeeper"], ["fin", "finance"]]) {
+test("roles: only the four roles exist and permissions are enforced", async () => {
+  for (const [u, role] of [["kit", "supervisor"], ["store", "manager"], ["fin", "admin"]]) {
     assert.equal((await call("POST", "/users", { token: adminToken, body: { username: u, password: "pass1234", role } })).status, 201);
   }
+  assert.deepEqual(Object.keys((await call("GET", "/meta/roles", { token: adminToken })).data), ["admin", "manager", "supervisor", "staff"]);
   kitchenToken = await login("kit", "pass1234");
   storeToken = await login("store", "pass1234");
   financeToken = await login("fin", "pass1234");
   const me = (await call("GET", "/auth/me", { token: kitchenToken })).data.user;
-  assert.equal(me.role, "kitchen");
+  assert.equal(me.role, "supervisor");
   assert.ok(me.permissions.includes("stock.move"));
   assert.ok(!me.permissions.includes("costs.view"));
-  assert.equal((await call("GET", "/invoices", { token: kitchenToken })).status, 403);
   assert.equal((await call("GET", "/dashboard", { token: kitchenToken })).status, 403);
   assert.equal((await call("GET", "/audit", { token: kitchenToken })).status, 403);
   const items = (await call("GET", "/items", { token: kitchenToken })).data;
-  assert.equal(items[0].avg_cost, undefined, "kitchen staff do not see costs");
+  assert.equal(items[0].avg_cost, undefined, "supervisors do not see costs");
 });
 
-test("suppliers: create, bank details only for finance/owner", async () => {
+test("suppliers: create, bank details only for the owner", async () => {
   const r = await call("POST", "/suppliers", {
     token: financeToken,
     body: { name: "Bangkok Foods Sdn Bhd", payment_terms_days: 30, bank_details: "Maybank 123" },
@@ -201,21 +210,21 @@ test("costing: weighted average cost on stock in, waste is valued", async () => 
 });
 
 test("stock count: blind count, submit, approve posts the variance", async () => {
-  const c = await call("POST", "/counts", { token: storeToken, body: { category: "Dairies", blind: true } });
+  const c = await call("POST", "/counts", { token: kitchenToken, body: { category: "Dairies", blind: true } });
   assert.equal(c.status, 201);
-  let sheet = (await call("GET", `/counts/${c.data.id}`, { token: storeToken })).data;
+  let sheet = (await call("GET", `/counts/${c.data.id}`, { token: kitchenToken })).data;
   assert.equal(sheet.hide_expected, true);
   assert.equal(sheet.lines[0].expected, undefined, "blind count hides expected qty");
-  assert.equal((await call("POST", `/counts/${c.data.id}/submit`, { token: storeToken })).status, 400, "all lines must be counted");
+  assert.equal((await call("POST", `/counts/${c.data.id}/submit`, { token: kitchenToken })).status, 400, "all lines must be counted");
   const lines = sheet.lines.map((l) => ({ id: l.id, counted: l.item_id === butterId ? 15 : 0, reason: l.item_id === butterId ? "found short" : "" }));
   const all = (await call("GET", "/items", { token: adminToken })).data.filter((i) => i.cat === "Dairies");
   for (const ln of lines) {
     const line = sheet.lines.find((x) => x.id === ln.id);
     if (line.item_id !== butterId) ln.counted = all.find((i) => i.id === line.item_id).qty;
   }
-  await call("PUT", `/counts/${c.data.id}`, { token: storeToken, body: { lines } });
-  assert.equal((await call("POST", `/counts/${c.data.id}/submit`, { token: storeToken })).status, 200);
-  assert.equal((await call("POST", `/counts/${c.data.id}/approve`, { token: storeToken })).status, 403, "storekeeper cannot approve");
+  await call("PUT", `/counts/${c.data.id}`, { token: kitchenToken, body: { lines } });
+  assert.equal((await call("POST", `/counts/${c.data.id}/submit`, { token: kitchenToken })).status, 200);
+  assert.equal((await call("POST", `/counts/${c.data.id}/approve`, { token: kitchenToken })).status, 403, "supervisor cannot approve");
   sheet = (await call("GET", `/counts/${c.data.id}`, { token: adminToken })).data;
   const butterLine = sheet.lines.find((l) => l.item_id === butterId);
   assert.equal(butterLine.variance, -3);
@@ -270,7 +279,7 @@ test("invoice: upload, review, duplicate check, approve posts stock and cost", a
   const dup = await call("POST", "/invoices", { token: storeToken, body: { supplier_id: supplierId, invoice_no: "inv-1001 ", invoice_date: "2026-12-01", total: 170 } });
   assert.equal(dup.data.duplicates[0].id, invoiceId);
 
-  assert.equal((await call("POST", `/invoices/${invoiceId}/approve`, { token: storeToken })).status, 403);
+  assert.equal((await call("POST", `/invoices/${invoiceId}/approve`, { token: kitchenToken })).status, 403);
   assert.equal((await call("POST", `/invoices/${invoiceId}/submit`, { token: storeToken })).data.status, "pending_approval");
   const blocked = await call("POST", `/invoices/${invoiceId}/approve`, { token: financeToken });
   assert.equal(blocked.status, 409, "possible duplicate blocks approval");
@@ -384,7 +393,7 @@ test("audit log records sensitive actions; switched-off users are locked out", a
   assert.equal((await call("POST", "/auth/login", { body: { username: "kit", password: "pass1234" } })).status, 401);
   const settings = await call("PUT", "/settings", { token: adminToken, body: { company_name: "Cheevit Cheeva Test" } });
   assert.equal(settings.data.company_name, "Cheevit Cheeva Test");
-  assert.equal((await call("PUT", "/settings", { token: financeToken, body: { company_name: "x" } })).status, 403);
+  assert.equal((await call("PUT", "/settings", { token: staffToken, body: { company_name: "x" } })).status, 403);
 });
 
 // ---------- stage 2: purchasing ----------
@@ -420,12 +429,10 @@ test("reorder suggestions turn into a draft PO per supplier", async () => {
   assert.ok(!again, "items already on order are not suggested again");
 });
 
-test("PO approval: over the limit needs a manager; small orders auto-approve", async () => {
-  const sub = await call("POST", `/purchase-orders/${poId}/submit`, { token: storeToken });
-  assert.equal(sub.data.status, "submitted", "RM 648 is over the RM 500 limit");
-  assert.equal((await call("POST", `/purchase-orders/${poId}/approve`, { token: storeToken })).status, 403);
-  const mgrToken = await managerLogin();
-  assert.equal((await call("POST", `/purchase-orders/${poId}/approve`, { token: mgrToken })).data.status, "approved");
+test("PO approval: a manager's order is approved straight away; supervisors have no purchasing", async () => {
+  assert.equal((await call("POST", `/purchase-orders/${poId}/submit`, { token: staffToken })).status, 403);
+  await managerLogin();
+  assert.equal((await call("POST", `/purchase-orders/${poId}/submit`, { token: storeToken })).data.status, "approved");
   assert.equal((await call("POST", `/purchase-orders/${poId}/sent`, { token: storeToken })).data.status, "sent");
   assert.equal((await call("PUT", `/purchase-orders/${poId}`, { token: storeToken, body: { lines: [] } })).status, 400, "approved orders are locked");
 
@@ -436,7 +443,7 @@ test("PO approval: over the limit needs a manager; small orders auto-approve", a
   assert.equal(cancel.data.status, "cancelled");
 });
 
-test("deliveries: partial receipt posts stock; over-delivery waits for a manager", async () => {
+test("deliveries: partial receipt posts stock, then the rest completes the order", async () => {
   const po = (await call("GET", `/purchase-orders/${poId}`, { token: storeToken })).data;
   const line = po.lines[0];
   const noReason = await call("POST", "/goods-receipts", { token: storeToken, body: { po_id: poId, lines: [{ po_line_id: line.id, received_qty: 2, rejected_qty: 1 }] } });
@@ -453,19 +460,11 @@ test("deliveries: partial receipt posts stock; over-delivery waits for a manager
   assert.equal(cream.exp, "2027-01-15");
   assert.equal((await call("GET", `/purchase-orders/${poId}`, { token: storeToken })).data.status, "partial");
 
+  // Only managers receive deliveries, so one that is more than ordered needs no second approval.
   const g2 = await call("POST", "/goods-receipts", { token: storeToken, body: { po_id: poId, lines: [{ po_line_id: line.id, received_qty: 2 }] } });
-  assert.equal(g2.data.status, "pending_approval", "2 more than the 1 outstanding");
-  assert.ok(g2.data.needs_approval_reasons[0].startsWith("More"));
-  cream = (await call("GET", "/items", { token: adminToken })).data.find((i) => i.id === creamId);
-  assert.equal(cream.qty, 26, "nothing posted while waiting");
-  const mgrToken = await login("mgr", "pass1234");
-  const ap = await call("POST", `/goods-receipts/${g2.data.id}/approve`, { token: mgrToken });
-  assert.equal(ap.data.status, "posted");
+  assert.equal(g2.data.status, "posted");
   assert.equal((await call("GET", `/purchase-orders/${poId}`, { token: storeToken })).data.status, "completed");
-
-  const unplanned = await call("POST", "/goods-receipts", { token: storeToken, body: { supplier_id: supplierId, lines: [{ item_id: butterId, received_qty: 1, unit_price: 8 }] } });
-  assert.equal(unplanned.data.status, "pending_approval");
-  assert.equal((await call("POST", `/goods-receipts/${unplanned.data.id}/reject`, { token: mgrToken, body: { reason: "not ours" } })).data.status, "rejected");
+  assert.equal((await call("POST", "/goods-receipts", { token: staffToken, body: { po_id: poId, lines: [] } })).status, 403);
 });
 
 test("invoice for a received PO is matched and does not add stock twice", async () => {
@@ -649,7 +648,7 @@ test("statutory calculations follow the official bands", async () => {
 
 test("staff, roster, clock in/out, leave and a full payroll month", async () => {
   // A staff login linked to an employee record.
-  await call("POST", "/users", { token: adminToken, body: { username: "siti", password: "pass1234", role: "kitchen", full_name: "Siti" } });
+  await call("POST", "/users", { token: adminToken, body: { username: "siti", password: "pass1234", role: "staff", full_name: "Siti" } });
   const users = (await call("GET", "/users", { token: adminToken })).data;
   const sitiUser = users.find((u) => u.username === "siti");
   const created = await call("POST", "/employees", {
@@ -663,7 +662,7 @@ test("staff, roster, clock in/out, leave and a full payroll month", async () => 
   assert.equal(created.status, 201);
   const emp = created.data;
   assert.equal(emp.emp_no, "E001");
-  // Kitchen staff can't open staff records; HR fields hidden from managers.
+  // Staff can't open staff records.
   const sitiToken = await login("siti", "pass1234");
   assert.equal((await call("GET", "/employees", { token: sitiToken })).status, 403);
 
@@ -689,6 +688,8 @@ test("staff, roster, clock in/out, leave and a full payroll month", async () => 
   assert.equal((await call("POST", "/kiosk/clock", { token: adminToken, body: { employee_id: emp.id, pin: "9999" } })).status, 401);
   const kin = await call("POST", "/kiosk/clock", { token: adminToken, body: { employee_id: emp.id, pin: "1234" } });
   assert.equal(kin.data.action, "in");
+  assert.equal((await call("POST", "/me/clock", { token: sitiToken })).status, 403, "not on the staff list");
+  await setRole("siti", "manager");
   const self = await call("POST", "/me/clock", { token: sitiToken });
   assert.equal(self.data.action, "out", "second punch clocks out");
 
@@ -707,6 +708,7 @@ test("staff, roster, clock in/out, leave and a full payroll month", async () => 
   assert.equal(mine.linked, true);
   const rec = mine.attendance.find((a) => a.id === kin.data.id);
   assert.equal((await call("POST", `/me/attendance/${rec.id}/correction`, { token: sitiToken, body: { out_time: "18:00", reason: "Forgot" } })).status, 200);
+  await setRole("siti", "staff");
 
   // Leave: one unpaid day approved, annual leave over the balance refused.
   const types = (await call("GET", "/leave-types", { token: sitiToken })).data;
@@ -753,7 +755,9 @@ test("staff, roster, clock in/out, leave and a full payroll month", async () => 
   assert.equal(withOverride.pcb, 55);
   assert.ok(withOverride.checks.some((c) => c.includes("by hand")));
 
-  // Staff can't see a payslip until the payroll is locked; approve then lock.
+  // Only the owner opens payslips, and an own payslip shows once the payroll is locked.
+  assert.equal((await call("GET", "/me/payslips", { token: sitiToken })).status, 403);
+  await setRole("siti", "admin");
   assert.equal((await call("GET", "/me/payslips", { token: sitiToken })).data.length, 0);
   assert.equal((await call("POST", `/payroll-runs/${run.data.id}/status`, { token: adminToken, body: { status: "locked" } })).status, 400);
   assert.equal((await call("POST", `/payroll-runs/${run.data.id}/status`, { token: adminToken, body: { status: "approved" } })).data.status, "approved");
@@ -765,6 +769,7 @@ test("staff, roster, clock in/out, leave and a full payroll month", async () => 
   assert.equal(myslip.net, withOverride.net);
   assert.equal(myslip.overrides, undefined);
   assert.equal(myslip.ytd.gross, withOverride.gross);
+  await setRole("siti", "staff");
   // Paid attendance can no longer be changed.
   assert.equal((await call("PUT", `/attendance/${a1.data.id}`, { token: adminToken, body: { out_time: "20:00" } })).status, 400);
 
@@ -791,7 +796,7 @@ test("staff, roster, clock in/out, leave and a full payroll month", async () => 
 // ---------- stage 5: operations, loyalty, Employee of the Month ----------
 
 test("equipment, checklists, temperatures, incidents and training", async () => {
-  await call("POST", "/users", { token: adminToken, body: { username: "joe", password: "pass1234", role: "kitchen" } });
+  await call("POST", "/users", { token: adminToken, body: { username: "joe", password: "pass1234", role: "supervisor" } });
   const joe = await login("joe", "pass1234");
   const eq = await call("POST", "/equipment", { token: adminToken, body: { name: "Espresso machine", serial_no: "SN1", location: "Bar", service_every_days: 90 } });
   assert.equal(eq.status, 201);
@@ -838,7 +843,7 @@ test("equipment, checklists, temperatures, incidents and training", async () => 
 });
 
 test("customers, points, vouchers and feedback", async () => {
-  await call("POST", "/users", { token: adminToken, body: { username: "cash", password: "pass1234", role: "cashier" } });
+  await call("POST", "/users", { token: adminToken, body: { username: "cash", password: "pass1234", role: "manager" } });
   const cash = await login("cash", "pass1234");
   const a = await call("POST", "/customers", { token: cash, body: { name: "Aisha", phone: "012-345 6789", marketing_consent: true, birthday_month: new Date().getUTCMonth() + 1 } });
   assert.equal(a.status, 201);
@@ -865,7 +870,7 @@ test("customers, points, vouchers and feedback", async () => {
   assert.equal(promo.data.length, 3);
   assert.match(promo.data[0].code, /^IG/);
   assert.equal((await call("POST", "/vouchers/redeem", { token: cash, body: { code: promo.data[0].code } })).status, 400, "expired");
-  assert.equal((await call("POST", "/vouchers", { token: cash, body: { description: "x" } })).status, 403);
+  assert.equal((await call("POST", "/vouchers", { token: staffToken, body: { description: "x" } })).status, 403);
 
   const emps = (await call("GET", "/employees", { token: adminToken })).data;
   const fb = await call("POST", "/feedback", { token: cash, body: { customer_id: a.data.id, kind: "compliment", rating: 5, comment: "Siti was so friendly", employee_id: emps[0].id } });
@@ -882,6 +887,7 @@ test("customers, points, vouchers and feedback", async () => {
 });
 
 test("Employee of the Month: scoring, review, nominations and approval", async () => {
+  await setRole("siti", "manager");
   const siti = await login("siti", "pass1234");
   const mine = (await call("GET", "/me/eotm", { token: siti })).data;
   assert.ok(mine.colleagues.length >= 0);
@@ -922,7 +928,8 @@ test("Employee of the Month: scoring, review, nominations and approval", async (
   assert.equal((await call("POST", `/me/eotm/${myScores[0].id}/correction`, { token: siti, body: { text: "late" } })).status, 400, "closed after approval");
   assert.equal((await call("GET", "/me/eotm", { token: siti })).data.winners.length, 1);
   assert.equal((await call("GET", `/reports/eotm_history?from=2026-01-01&to=2027-12-31`, { token: adminToken })).status, 200);
-  assert.equal((await call("GET", "/eotm", { token: siti })).status, 403);
+  await setRole("siti", "staff");
+  for (const p of ["/eotm", "/me/eotm"]) assert.equal((await call("GET", p, { token: siti })).status, 403, p);
 });
 
 test("attendance file upload: punches and daily layouts, staff matching, replace", async () => {
@@ -1326,4 +1333,148 @@ test("staff: a staff profile can be deleted; locked payslips stay readable", asy
   const r = await call("GET", "/reports/payroll_summary?from=2026-01-01&to=2026-12-31", { token: adminToken });
   assert.equal(r.status, 200);
   assert.equal((await call("DELETE", `/employees/${siti.id}`, { token: adminToken })).status, 404);
+});
+
+// ---------- who can do what ----------
+
+test("roles: old roles from before are moved over, never upwards", async () => {
+  const sql = fs.readFileSync(path.join(__dirname, "..", "database", "migrations", "017_four_roles.sql"), "utf8");
+  const db = await pool.connect();
+  try {
+    await db.query("BEGIN");
+    await db.query("ALTER TABLE users DROP CONSTRAINT users_role_check");
+    for (const role of ["storekeeper", "finance", "hr", "cashier", "kitchen"]) await db.query("INSERT INTO users (username, password_hash, role) VALUES ($1, 'x', $1)", [role]);
+    await db.query(sql);
+    const { rows } = await db.query("SELECT username, role FROM users WHERE password_hash = 'x'");
+    assert.deepEqual(Object.fromEntries(rows.map((r) => [r.username, r.role])), { storekeeper: "supervisor", finance: "staff", hr: "staff", cashier: "staff", kitchen: "staff" });
+  } finally {
+    await db.query("ROLLBACK");
+    db.release();
+  }
+});
+
+test("roles: each role opens exactly what the owner listed", async () => {
+  const tokens = {};
+  for (const role of ["manager", "supervisor", "staff"]) {
+    await call("POST", "/users", { token: adminToken, body: { username: `r-${role}`, password: "pass1234", role } });
+    tokens[role] = await login(`r-${role}`, "pass1234");
+  }
+  const day = "from=2026-12-01&to=2026-12-31";
+  // path: who gets in (the owner always does)
+  const pages = {
+    "/shifts": ["manager", "supervisor", "staff"],
+    "/me": ["manager", "supervisor", "staff"],
+    "/items": ["manager", "supervisor"],
+    "/counts": ["manager", "supervisor"],
+    "/invoices": ["manager", "supervisor"],
+    "/checklists": ["manager", "supervisor"],
+    "/cash/overview": ["supervisor"],
+    [`/cash/ledger?${day}`]: ["supervisor"],
+    "/dashboard": ["manager"],
+    "/menu": ["manager"],
+    "/purchase-orders": ["manager"],
+    "/employees": ["manager"],
+    "/attendance": ["manager"],
+    "/leave-requests": ["manager"],
+    "/customers": ["manager"],
+    "/eotm": ["manager"],
+    "/supply": ["manager"],
+    "/users": ["manager"],
+    [`/reports/movements?${day}`]: ["manager"],
+    [`/reports/count_variance?${day}`]: ["manager"],
+    "/payroll-runs": [],
+    "/me/payslips": [],
+    "/statutory-tables": [],
+    "/audit": [],
+    [`/reports/payments?${day}`]: [],
+    "/reports/payables_ageing": [],
+    [`/reports/expenses_by_category?${day}`]: [],
+    [`/reports/payroll_summary?${day}`]: [],
+  };
+  for (const [p, who] of Object.entries(pages)) {
+    assert.equal((await call("GET", p, { token: adminToken })).status, 200, `owner ${p}`);
+    for (const [role, token] of Object.entries(tokens)) assert.equal((await call("GET", p, { token })).status, who.includes(role) ? 200 : 403, `${role} ${p}`);
+  }
+  // Payments and approvals.
+  for (const [role, token] of Object.entries(tokens)) {
+    assert.equal((await call("POST", "/invoices/1/payments", { token, body: { amount: 1 } })).status, 403, `${role} pays invoices`);
+    assert.equal((await call("POST", "/supply/payments", { token, body: { amount: 1 } })).status, 403, `${role} takes shop payments`);
+    assert.equal((await call("POST", "/payroll-runs/1/status", { token, body: { status: "approved" } })).status, 403, `${role} approves payroll`);
+  }
+  assert.equal((await call("POST", "/roster-marks", { token: tokens.supervisor, body: {} })).status, 404);
+  assert.equal((await call("POST", "/shifts", { token: tokens.supervisor, body: {} })).status, 403, "the schedule is read only");
+});
+
+test("roles: managers get no payment or salary figures inside the pages they can open", async () => {
+  const mgr = await login("r-manager", "pass1234");
+  const inv = (await call("GET", "/invoices", { token: adminToken })).data;
+  assert.ok(inv.some((v) => v.payment_status === "paid"));
+  for (const v of (await call("GET", "/invoices", { token: mgr })).data) for (const k of ["paid", "balance", "payment_status", "overdue"]) assert.ok(!(k in v), k);
+  const one = (await call("GET", `/invoices/${inv.find((v) => v.payment_status === "paid").id}`, { token: mgr })).data;
+  for (const k of ["paid", "balance", "payments"]) assert.ok(!(k in one), k);
+  for (const s of (await call("GET", "/suppliers", { token: mgr })).data) for (const k of ["balance", "total_spend", "bank_details"]) assert.ok(!(k in s), k);
+
+  const d = (await call("GET", "/dashboard", { token: mgr })).data;
+  for (const k of ["unpaid_total", "overdue_total", "expenses_mtd", "expenses_by_category", "cash_on_hand"]) assert.ok(!(k in d), k);
+  assert.ok(d.monthly.every((m) => !("expenses" in m)));
+
+  // A staff record with pay, linked to the staff login from the test above.
+  const rStaff = (await call("GET", "/users", { token: adminToken })).data.find((u) => u.username === "r-staff");
+  const made = await call("POST", "/employees", { token: adminToken, body: { full_name: "Nur Izzah", user_id: rStaff.id, start_date: "2026-01-01", pay_basis: "monthly", basic_pay: 3100, bank_account: "998877" } });
+  assert.equal(made.status, 201);
+  await call("PUT", `/employees/${made.data.id}`, { token: adminToken, body: { basic_pay: 3200 } });
+  const list = (await call("GET", "/employees", { token: mgr })).data;
+  assert.ok(list.length && list.every((e) => !("basic_pay" in e) && !("bank_account" in e)));
+  const izzah = list.find((e) => e.username === "r-staff");
+  const emp = (await call("GET", `/employees/${izzah.id}`, { token: mgr })).data;
+  assert.ok(!/basic_pay|3100|3200/.test(JSON.stringify(emp)), "no salary in the history either");
+  await call("PUT", `/employees/${izzah.id}`, { token: mgr, body: { phone: "0123", basic_pay: 9999 } });
+  const after = (await call("GET", `/employees/${izzah.id}`, { token: adminToken })).data;
+  assert.equal(after.phone, "0123");
+  assert.equal(after.basic_pay, 3200, "a manager can't change pay");
+
+  const sup = (await call("GET", "/supply", { token: mgr })).data;
+  assert.deepEqual([sup.payments, sup.accounts], [[], []]);
+  assert.ok(sup.shops.every((s) => !("owed" in s)));
+
+  // Settings: pay and cash rules stay as they were.
+  const was = (await call("GET", "/settings", { token: adminToken })).data;
+  const now = (await call("PUT", "/settings", { token: mgr, body: { cash_hold_limit: 1, min_wage_monthly: 1, po_approval_limit: 750 } })).data;
+  assert.equal(now.po_approval_limit, 750);
+  assert.equal(now.cash_hold_limit, was.cash_hold_limit);
+  assert.equal(now.min_wage_monthly, was.min_wage_monthly);
+});
+
+test("roles: a manager can't make or change manager and owner logins", async () => {
+  const mgr = await login("r-manager", "pass1234");
+  const users = (await call("GET", "/users", { token: mgr })).data;
+  const id = (n) => users.find((u) => u.username === n).id;
+  for (const role of ["admin", "manager"]) assert.equal((await call("POST", "/users", { token: mgr, body: { username: `x-${role}`, password: "pass1234", role } })).status, 403);
+  assert.equal((await call("PUT", `/users/${id("r-staff")}`, { token: mgr, body: { role: "admin" } })).status, 403);
+  assert.equal((await call("PUT", `/users/${id("boss")}`, { token: mgr, body: { password: "newpass123" } })).status, 403);
+  assert.equal((await call("DELETE", `/users/${id("boss")}`, { token: mgr })).status, 403);
+  assert.equal((await call("PUT", `/users/${id("r-staff")}`, { token: mgr, body: { role: "supervisor" } })).status, 200);
+  assert.equal((await call("PUT", `/users/${id("r-staff")}`, { token: mgr, body: { role: "staff" } })).status, 200);
+});
+
+test("roles: staff see the schedule without colleagues' leave reasons, and ask for their own leave", async () => {
+  const izzah = await login("r-staff", "pass1234");
+  const emps = (await call("GET", "/employees", { token: adminToken })).data;
+  const other = emps.find((e) => e.username !== "r-staff");
+  const types = (await call("GET", "/leave-types", { token: izzah })).data;
+  const ul = types.find((t) => t.code === "UL");
+  const mk = (employee_id, start_date) => pool.query(
+    "INSERT INTO leave_requests (employee_id, leave_type_id, start_date, end_date, days, status) VALUES ($1, $2, $3, $3, 1, $4)", [employee_id, ul.id, start_date, start_date === "2027-03-02" ? "approved" : "pending"]);
+  await mk(other.id, "2027-03-02");
+  await mk(other.id, "2027-03-03");
+  const lr = await call("POST", "/me/leave", { token: izzah, body: { leave_type_id: ul.id, start_date: "2027-03-04", end_date: "2027-03-04" } });
+  assert.equal(lr.status, 201);
+  const w = (await call("GET", "/shifts?from=2027-03-01&to=2027-03-07", { token: izzah })).data;
+  assert.equal(w.leave.length, 2, "the colleague's waiting request is not shown");
+  assert.equal(w.leave.find((l) => l.employee_id === other.id).type, "On leave");
+  assert.equal(w.leave.find((l) => l.employee_id !== other.id).type, ul.name);
+  const me = (await call("GET", "/me", { token: izzah })).data;
+  assert.ok(me.balances.length && me.shifts && me.leave.length);
+  assert.deepEqual(me.attendance, []);
+  assert.ok(!("bank_account" in me.employee));
 });

@@ -6,15 +6,18 @@ It grew out of the CCROW inventory app and keeps all of its data. It is being bu
 
 **Stage 1 (this version)**
 
-- **Roles**: Owner/Admin, Outlet manager, Storekeeper, Finance, HR, Cashier, Kitchen/Barista (plus older "staff").
-  Kitchen and cashier accounts never see costs, invoices or finance. Switched-off accounts are locked out at once.
+- **Roles** (`lib/core.js`; the server checks every request, the menus only follow):
+  Owner/Admin has everything. Manager has everything except finance and payments (payroll, salaries, payments,
+  expense reports, cash flow, audit log) and can only manage supervisor and staff logins. Supervisor has stock,
+  invoice uploads, cash flow, checklists, the schedule and their own leave. Staff see the schedule, ask for leave
+  and see their leave balance. Switched-off accounts are locked out at once.
 - **Stock**: SKU/barcode, item type, storage location, supplier, purchase unit and conversion (e.g. 1 carton = 20 blocks),
   reorder/max levels, batch, expiry, allergen/handling notes. Weighted-average cost and stock value in RM.
   Stock out by type (used, issued to a department, staff meal, sampling…) and waste by reason (spoilage, breakage,
   expired, prep loss…). Items are archived, never deleted. Every change is an entry in the stock ledger.
 - **Stock counts**: full or by category/area, blind counting, variance in units and RM, manager approval posts
   adjustments to the ledger.
-- **Suppliers**: directory with terms, delivery days, tax numbers, bank details (finance/owner only), spend and balance.
+- **Suppliers**: directory with terms, delivery days, tax numbers, bank details (owner only), spend and balance.
 - **Invoices & expenses**: take a photo or upload PDFs/images (several pages or a whole batch). Text is read in the
   browser (OCR) and fills in supplier, invoice number, dates, totals, tax and lines, highlighted for checking next to
   the scan. Lines are matched to stock items (and remembered per supplier). Duplicate detection, price-change flags,

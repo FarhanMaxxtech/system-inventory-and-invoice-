@@ -20,13 +20,17 @@ function input(body, partial) {
 }
 
 const strip = (req, row) => {
-  if (can(req.user.role, "suppliers.bank")) return row;
-  const { bank_details, ...rest } = row;
-  return rest;
+  const out = { ...row };
+  if (!can(req.user.role, "suppliers.bank")) delete out.bank_details;
+  if (!can(req.user.role, "payments.view")) {
+    delete out.total_spend;
+    delete out.balance;
+  }
+  return out;
 };
 
-router.get("/suppliers", async (req, res) => {
-  // Everyone may see names (for item forms); details need suppliers.view.
+router.get("/suppliers", requirePerm("stock.view"), async (req, res) => {
+  // Names are for the item and invoice forms; details need suppliers.view.
   const full = can(req.user.role, "suppliers.view");
   const { rows } = await pool.query(
     full
@@ -56,7 +60,7 @@ router.get("/suppliers/:id", requirePerm("suppliers.view"), async (req, res) => 
   res.json({ ...strip(req, rows[0]), recent_prices: prices });
 });
 
-router.post("/suppliers", requirePerm("suppliers.edit"), async (req, res) => {
+router.post("/suppliers", requirePerm("suppliers.add"), async (req, res) => {
   const s = input(req.body || {}, false);
   if (!can(req.user.role, "suppliers.bank")) delete s.bank_details;
   const keys = Object.keys(s);

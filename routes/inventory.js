@@ -61,7 +61,7 @@ function uniqueViolation(err) {
 
 // ---------- items ----------
 
-router.get("/items", async (req, res) => {
+router.get("/items", requirePerm("stock.view"), async (req, res) => {
   const archived = req.query.archived === "1";
   const { rows } = await pool.query(
     `SELECT ${ITEM_COLUMNS}, (SELECT name FROM suppliers s WHERE s.id = items.supplier_id) AS supplier_name
@@ -71,7 +71,7 @@ router.get("/items", async (req, res) => {
   res.json(rows.map((r) => hideCosts(req, r)));
 });
 
-router.get("/summary", async (req, res) => {
+router.get("/summary", requirePerm("stock.view"), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT
        count(*)::int                                              AS total,
@@ -198,7 +198,7 @@ router.post("/items/:id/adjust", requirePerm("stock.move"), async (req, res) => 
 
 // ---------- history ----------
 
-router.get("/movements", async (req, res) => {
+router.get("/movements", requirePerm("stock.view"), async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 100, 1000);
   const params = [limit];
   const where = [];
@@ -230,7 +230,7 @@ router.get("/movements", async (req, res) => {
 
 // ---------- backup ----------
 
-router.get("/export", async (req, res) => {
+router.get("/export", requirePerm("stock.view"), async (req, res) => {
   const { rows } = await pool.query(
     "SELECT cat, name, unit, qty, min, exp, sku, item_type, location, purchase_unit, units_per_purchase, avg_cost, reorder_qty, notes FROM items WHERE active ORDER BY cat, name"
   );

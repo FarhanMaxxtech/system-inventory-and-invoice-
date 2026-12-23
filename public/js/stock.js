@@ -27,6 +27,7 @@ function itemStatus(item) {
 
 registerView("stock", {
   title: "Stock",
+  perm: "stock.view",
   icon: "📦",
   order: 2,
   nav: true,
@@ -312,6 +313,7 @@ async function importItems(e) {
 // ---------- history ----------
 
 registerView("history", {
+  perm: "stock.view",
   title: "Stock history",
   icon: "🕘",
   order: 7,

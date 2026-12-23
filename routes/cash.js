@@ -612,7 +612,7 @@ router.post("/cash/checks", requirePerm("cash.record"), async (req, res) => {
     const expected = await accountBalance(db, acc.id, date);
     const difference = round2(counted - expected);
     const adjust = !!b.adjust && Math.abs(difference) >= 0.005;
-    if (adjust && !can(req.user.role, "cash.verify")) throw new HttpError(403, "Only the owner or finance can book a difference");
+    if (adjust && !can(req.user.role, "cash.verify")) throw new HttpError(403, "Only the owner can book a difference");
     const { rows } = await db.query(
       `INSERT INTO cash_checks (account_id, check_date, counted, expected, difference, adjusted, note, document_id, created_by)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,

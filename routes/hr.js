@@ -29,7 +29,7 @@ function hidePay(req, e) {
 
 async function myEmployee(req, { required = true } = {}) {
   const { rows } = await pool.query("SELECT * FROM employees WHERE user_id = $1", [req.user.sub]);
-  if (!rows.length && required) throw new HttpError(403, "Your login isn't linked to a staff record yet. Ask HR to link it.");
+  if (!rows.length && required) throw new HttpError(403, "Your login isn't linked to a staff record yet. Ask your manager to link it.");
   return rows[0] || null;
 }
 
@@ -120,9 +120,12 @@ router.get("/employees/:id", requirePerm("hr.view"), async (req, res) => {
   if (!rows.length) throw new HttpError(404, "Staff member not found");
   const emp = hidePay(req, rows[0]);
   const { rows: events } = await pool.query("SELECT * FROM employee_events WHERE employee_id = $1 ORDER BY effective_date DESC, id DESC", [id]);
-  emp.events = can(req.user.role, "hr.edit") ? events : events.filter((e) => !["salary", "disciplinary"].includes(e.kind));
+  emp.events = events
+    .filter((e) => (e.kind !== "salary" || can(req.user.role, "hr.pay")) && (e.kind !== "disciplinary" || can(req.user.role, "hr.edit")))
+    .map((e) => (can(req.user.role, "hr.pay") || !e.details ? e : { ...e, details: Object.fromEntries(Object.entries(e.details).filter(([k]) => !PAY_FIELDS.includes(k))) }));
   emp.documents = can(req.user.role, "hr.files")
     ? (await pool.query("SELECT id, filename, mime, size, doc_kind, uploaded_by, created_at FROM documents WHERE employee_id = $1 ORDER BY created_at DESC", [id])).rows
+        .filter((d) => d.doc_kind !== "contract" || can(req.user.role, "hr.pay")) // contracts state the salary
     : [];
   emp.leave = await leaveBalances(pool, rows[0], Number(req.query.year) || Number(todayMY().slice(0, 4)));
   res.json(emp);
@@ -239,11 +242,10 @@ router.post("/hr-files", express.raw({ type: () => true, limit: MAX_FILE }), asy
   const data = req.body;
   if (!Buffer.isBuffer(data) || !data.length) throw new HttpError(400, "The file is empty");
   let employeeId = Number(req.query.employee_id) || null;
-  if (!can(req.user.role, "hr.files")) {
+  if (!can(req.user.role, "hr.files") || !employeeId) {
     const me = await myEmployee(req);
     employeeId = me.id; // staff can only add their own (e.g. a medical certificate)
   }
-  if (!employeeId) throw new HttpError(400, "Choose the staff member");
   let filename = "upload";
   try {
     filename = decodeURIComponent(req.get("x-filename") || "upload").slice(0, 200);
@@ -259,9 +261,9 @@ router.post("/hr-files", express.raw({ type: () => true, limit: MAX_FILE }), asy
 });
 
 router.get("/hr-files/:id", async (req, res) => {
-  const { rows } = await pool.query("SELECT filename, mime, data, employee_id FROM documents WHERE id = $1 AND employee_id IS NOT NULL", [idParam(req.params.id)]);
+  const { rows } = await pool.query("SELECT filename, mime, data, employee_id, doc_kind FROM documents WHERE id = $1 AND employee_id IS NOT NULL", [idParam(req.params.id)]);
   if (!rows.length) throw new HttpError(404, "File not found");
-  let allowed = can(req.user.role, "hr.files");
+  let allowed = can(req.user.role, "hr.files") && (rows[0].doc_kind !== "contract" || can(req.user.role, "hr.pay"));
   if (!allowed && can(req.user.role, "leave.approve")) {
     // managers may open a medical certificate attached to a leave request
     allowed = (await pool.query("SELECT 1 FROM leave_requests WHERE document_id = $1", [idParam(req.params.id)])).rows.length > 0;
@@ -317,10 +319,7 @@ function shiftInput(b) {
   };
 }
 
-const canSeeRoster = (req) => can(req.user.role, "roster.edit") || can(req.user.role, "hr.view");
-
-router.get("/shifts", async (req, res) => {
-  if (!canSeeRoster(req)) throw new HttpError(403, "You don't have access to this");
+router.get("/shifts", requirePerm("roster.view"), async (req, res) => {
   const from = parseDate(String(req.query.from || todayMY()), "from");
   const to = parseDate(String(req.query.to || from), "to");
   const { rows: shifts } = await pool.query(
@@ -333,6 +332,12 @@ router.get("/shifts", async (req, res) => {
      WHERE r.status IN ('approved', 'pending') AND r.start_date <= $2 AND r.end_date >= $1`,
     [from, to]
   );
+  // Why a colleague is away, and requests still waiting, are between them and the managers.
+  const manages = can(req.user.role, "roster.edit");
+  const me = manages ? null : await myEmployee(req, { required: false });
+  const shownLeave = manages ? leave : leave
+    .filter((l) => l.status === "approved" || l.employee_id === me?.id)
+    .map((l) => (l.employee_id === me?.id ? l : { ...l, type: "On leave" }));
   const { rows: holidays } = await pool.query("SELECT day, name FROM public_holidays WHERE day BETWEEN $1 AND $2", [from, to]);
   const { rows: employees } = await pool.query(
     "SELECT id, emp_no, full_name, preferred_name, job_title, department FROM employees WHERE status = 'active' ORDER BY department NULLS LAST, lower(full_name)"
@@ -341,7 +346,7 @@ router.get("/shifts", async (req, res) => {
     "SELECT employee_id, to_char(day, 'YYYY-MM-DD') AS day, kind FROM roster_marks WHERE day BETWEEN $1 AND $2",
     [from, to]
   );
-  res.json({ from, to, shifts, leave, holidays, employees, marks });
+  res.json({ from, to, shifts: manages ? shifts : shifts.map(({ note, created_by, ...s }) => s), leave: shownLeave, holidays, employees, marks });
 });
 
 router.post("/shifts", requirePerm("roster.edit"), async (req, res) => {
@@ -893,15 +898,17 @@ router.get("/me", async (req, res) => {
      FROM shifts WHERE employee_id = $1 AND day BETWEEN $2::date AND $2::date + 13 ORDER BY day, start_time`,
     [emp.id, today]
   );
-  const { rows: attendance } = await pool.query(`${ATT_SELECT} WHERE a.employee_id = $1 AND a.day > $2::date - 31 ORDER BY a.day DESC, a.clock_in DESC`, [emp.id, today]);
+  const { rows: attendance } = can(req.user.role, "me.more")
+    ? await pool.query(`${ATT_SELECT} WHERE a.employee_id = $1 AND a.day > $2::date - 31 ORDER BY a.day DESC, a.clock_in DESC`, [emp.id, today])
+    : { rows: [] };
   const { rows: leave } = await pool.query(`${LEAVE_SELECT} WHERE r.employee_id = $1 ORDER BY r.start_date DESC LIMIT 30`, [emp.id]);
   const clockedIn = attendance.find((a) => a.clock_in && !a.clock_out && a.status === "open");
   res.json({
     linked: true,
     employee: {
       id: emp.id, emp_no: emp.emp_no, full_name: emp.full_name, preferred_name: emp.preferred_name, job_title: emp.job_title, department: emp.department,
-      start_date: emp.start_date, phone: emp.phone, email: emp.email, bank_name: emp.bank_name,
-      bank_account: emp.bank_account ? "••••" + emp.bank_account.slice(-4) : null,
+      start_date: emp.start_date, phone: emp.phone, email: emp.email,
+      ...(can(req.user.role, "me.payslips") ? { bank_name: emp.bank_name, bank_account: emp.bank_account ? "••••" + emp.bank_account.slice(-4) : null } : {}),
     },
     today, clocked_in: clockedIn || null, shifts, attendance, leave,
     balances: await leaveBalances(pool, emp, Number(today.slice(0, 4))),
@@ -909,7 +916,7 @@ router.get("/me", async (req, res) => {
   });
 });
 
-router.post("/me/clock", async (req, res) => {
+router.post("/me/clock", requirePerm("me.more"), async (req, res) => {
   const emp = await myEmployee(req);
   if (emp.status !== "active") throw new HttpError(403, "Your staff record is not active");
   res.json(await withTransaction((db) => clock(db, emp, "self", req.user.username)));
@@ -925,7 +932,7 @@ router.post("/me/leave", async (req, res) => {
   res.status(201).json(await withTransaction((db) => createLeave(db, emp, { ...b, days: undefined }, req.user.username)));
 });
 
-router.post("/me/attendance/:id/correction", async (req, res) => {
+router.post("/me/attendance/:id/correction", requirePerm("me.more"), async (req, res) => {
   const emp = await myEmployee(req);
   const id = idParam(req.params.id);
   const b = req.body || {};
