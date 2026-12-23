@@ -6,6 +6,7 @@ const {
   HttpError, text, textOrNull, parseNumber, parseDate, round2, round4, can, requirePerm, audit, getSettings, idParam,
 } = require("../lib/core");
 const { moveStock } = require("../lib/stock");
+const { recordCostsLater } = require("../lib/recipes");
 
 const router = express.Router();
 const KINDS = ["invoice", "receipt", "credit_note", "bill"];
@@ -471,6 +472,7 @@ router.post("/invoices/:id/approve", requirePerm("invoices.approve"), async (req
     });
     return loadInvoice(db, req, id);
   });
+  recordCostsLater(`Invoice ${inv.invoice_no || "#" + id} approved`, req.user.username);
   res.json(inv);
 });
 

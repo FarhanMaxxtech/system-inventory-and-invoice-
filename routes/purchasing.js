@@ -5,6 +5,7 @@ const {
   HttpError, text, textOrNull, parseNumber, parseDate, round2, round4, can, requirePerm, audit, getSettings, idParam,
 } = require("../lib/core");
 const { moveStock } = require("../lib/stock");
+const { recordCostsLater } = require("../lib/recipes");
 
 const router = express.Router();
 const OPEN_PO = ["draft", "submitted", "approved", "sent", "partial"];
@@ -469,6 +470,7 @@ router.post("/goods-receipts", requirePerm("receiving.edit"), async (req, res) =
     if (!reasons.length || can(req.user.role, "receiving.approve")) await postGrn(db, req.user, id);
     return loadGrn(db, id);
   });
+  if (result.status === "posted") recordCostsLater(`Delivery ${result.grn_no} received`, req.user.username);
   res.status(201).json(result);
 });
 
@@ -482,6 +484,7 @@ router.post("/goods-receipts/:id/approve", requirePerm("receiving.approve"), asy
     await postGrn(db, req.user, id);
     return loadGrn(db, id);
   });
+  recordCostsLater(`Delivery ${g.grn_no} received`, req.user.username);
   res.json(g);
 });
 
