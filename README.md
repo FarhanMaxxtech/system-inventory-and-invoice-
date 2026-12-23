@@ -51,7 +51,7 @@ It grew out of the CCROW inventory app and keeps all of its data. It is being bu
   A menu item shows no cost while any ingredient has no price; the missing ones are named.
 - **Cost record**: every change in a menu item's cost is kept with the date, the selling price then and the reason
   (recipe saved, price edited, delivery or invoice at a new price).
-- **Prep batches**: "Make a batch" takes the ingredients out of stock and adds the prep item at its real cost.
+- **Prep batches** (making a syrup or sauce into stock) are in the API only; the Recipes page shows menu items.
 
 **Stage 4: staff and Malaysian payroll**
 
