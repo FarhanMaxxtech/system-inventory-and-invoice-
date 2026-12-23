@@ -8,7 +8,7 @@ It grew out of the CCROW inventory app and keeps all of its data. It is being bu
 
 - **Roles** (`lib/core.js`; the server checks every request, the menus only follow):
   Owner/Admin has everything. Manager has everything except finance and payments (payroll, salaries, payments,
-  expense reports, cash flow, audit log) and can only manage supervisor and staff logins. Supervisor has stock,
+  expense reports, audit log), still has cash flow, and can only manage supervisor and staff logins. Supervisor has stock,
   invoice uploads, cash flow, checklists, the schedule and their own leave. Staff see the schedule, ask for leave
   and see their leave balance. Switched-off accounts are locked out at once.
 - **Stock**: SKU/barcode, item type, storage location, supplier, purchase unit and conversion (e.g. 1 carton = 20 blocks),

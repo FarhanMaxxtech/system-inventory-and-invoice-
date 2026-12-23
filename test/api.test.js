@@ -1368,8 +1368,8 @@ test("roles: each role opens exactly what the owner listed", async () => {
     "/counts": ["manager", "supervisor"],
     "/invoices": ["manager", "supervisor"],
     "/checklists": ["manager", "supervisor"],
-    "/cash/overview": ["supervisor"],
-    [`/cash/ledger?${day}`]: ["supervisor"],
+    "/cash/overview": ["manager", "supervisor"],
+    [`/cash/ledger?${day}`]: ["manager", "supervisor"],
     "/dashboard": ["manager"],
     "/menu": ["manager"],
     "/purchase-orders": ["manager"],
@@ -1400,6 +1400,7 @@ test("roles: each role opens exactly what the owner listed", async () => {
     assert.equal((await call("POST", "/invoices/1/payments", { token, body: { amount: 1 } })).status, 403, `${role} pays invoices`);
     assert.equal((await call("POST", "/supply/payments", { token, body: { amount: 1 } })).status, 403, `${role} takes shop payments`);
     assert.equal((await call("POST", "/payroll-runs/1/status", { token, body: { status: "approved" } })).status, 403, `${role} approves payroll`);
+    assert.equal((await call("POST", "/cash/verify", { token, body: { id: 1 } })).status, 403, `${role} ticks the bank statement`);
   }
   assert.equal((await call("POST", "/roster-marks", { token: tokens.supervisor, body: {} })).status, 404);
   assert.equal((await call("POST", "/shifts", { token: tokens.supervisor, body: {} })).status, 403, "the schedule is read only");
@@ -1415,7 +1416,7 @@ test("roles: managers get no payment or salary figures inside the pages they can
   for (const s of (await call("GET", "/suppliers", { token: mgr })).data) for (const k of ["balance", "total_spend", "bank_details"]) assert.ok(!(k in s), k);
 
   const d = (await call("GET", "/dashboard", { token: mgr })).data;
-  for (const k of ["unpaid_total", "overdue_total", "expenses_mtd", "expenses_by_category", "cash_on_hand"]) assert.ok(!(k in d), k);
+  for (const k of ["unpaid_total", "overdue_total", "expenses_mtd", "expenses_by_category"]) assert.ok(!(k in d), k);
   assert.ok(d.monthly.every((m) => !("expenses" in m)));
 
   // A staff record with pay, linked to the staff login from the test above.

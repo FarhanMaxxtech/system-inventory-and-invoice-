@@ -3,7 +3,7 @@
 
 const ROLE_HELP = {
   admin: "Everything.",
-  manager: "Everything except finance and payments: no payroll or salaries, supplier or shop payments, expense reports, cash flow or audit log. Can add and change supervisor and staff logins only.",
+  manager: "Everything except finance and payments: no payroll or salaries, supplier or shop payments, expense reports or audit log. Cash flow is included. Can add and change supervisor and staff logins only.",
   supervisor: "Stock and stock counts, uploading invoices, cash flow, daily checklists, the schedule, and their own leave.",
   staff: "The schedule, asking for leave, and their own leave balance.",
 };
