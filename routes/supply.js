@@ -3,7 +3,7 @@
 // also show in Cash flow as money in, so they are keyed in once.
 const express = require("express");
 const { pool, withTransaction } = require("../db");
-const { HttpError, text, textOrNull, parseNumber, parseDate, round2, requirePerm, audit, idParam } = require("../lib/core");
+const { HttpError, text, textOrNull, parseNumber, parseDate, round2, can, requirePerm, audit, idParam } = require("../lib/core");
 const { moveStock } = require("../lib/stock");
 const { todayMY, getAccount, checkDate, monthOf, simpleReport, monthName, utcDate } = require("../lib/cashBook");
 
@@ -62,7 +62,8 @@ router.get("/supply", requirePerm("supply.view"), async (req, res) => {
   const byOrder = new Map(orders.rows.map((o) => [o.id, Object.assign(o, { no: orderNo(o.id), lines: [] })]));
   for (const { order_id, ...l } of lines.rows) byOrder.get(order_id)?.lines.push(l);
   for (const s of shops.rows) s.prices = Object.fromEntries(prices.rows.filter((p) => p.shop_id === s.id).map((p) => [p.item_id, p.price]));
-  settle(shops.rows, orders.rows, payments.rows);
+  if (can(req.user.role, "supply.pay")) settle(shops.rows, orders.rows, payments.rows);
+  else payments.rows = accounts.rows = []; // what shops owe and paid is only for whoever takes the payments
   res.json({ today: todayMY(), products: products.rows, shops: shops.rows, orders: orders.rows, payments: payments.rows, accounts: accounts.rows });
 });
 

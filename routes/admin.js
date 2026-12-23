@@ -2,7 +2,7 @@
 const express = require("express");
 const bcrypt = require("bcryptjs");
 const { pool } = require("../db");
-const { HttpError, text, parseDate, round2, ROLES, can, requirePerm, audit, getSettings, idParam, forgetUser } = require("../lib/core");
+const { HttpError, text, parseDate, round2, ROLES, can, mayManageRole, requirePerm, audit, getSettings, idParam, forgetUser } = require("../lib/core");
 const { WASTE_REASONS, stockAsOf } = require("../lib/stock");
 const { supplierScores } = require("./purchasing");
 
@@ -20,6 +20,7 @@ router.post("/users", requirePerm("users.manage"), async (req, res) => {
   const username = text(req.body?.username).toLowerCase();
   const password = req.body?.password;
   const role = ROLES[req.body?.role] ? req.body.role : "staff";
+  if (!mayManageRole(req.user.role, role)) throw new HttpError(403, "Only the owner can add a manager or owner login");
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) {
     throw new HttpError(400, "Username must be 3-32 letters, numbers, dots, dashes or underscores");
   }
@@ -51,6 +52,9 @@ router.put("/users/:id", requirePerm("users.manage"), async (req, res) => {
     if (!ROLES[b.role]) throw new HttpError(400, "Unknown role");
     next.role = b.role;
   }
+  if (!mayManageRole(req.user.role, before.role) || !mayManageRole(req.user.role, next.role)) {
+    throw new HttpError(403, "Only the owner can change manager and owner logins");
+  }
   if (b.active !== undefined) next.active = !!b.active;
   if (b.full_name !== undefined) next.full_name = text(b.full_name) || null;
   if (id === req.user.sub && (next.role !== "admin" || !next.active)) {
@@ -77,6 +81,8 @@ router.put("/users/:id", requirePerm("users.manage"), async (req, res) => {
 router.delete("/users/:id", requirePerm("users.manage"), async (req, res) => {
   const id = idParam(req.params.id);
   if (id === req.user.sub) throw new HttpError(400, "You cannot delete your own account");
+  const { rows: found } = await pool.query("SELECT role FROM users WHERE id = $1", [id]);
+  if (found.length && !mayManageRole(req.user.role, found[0].role)) throw new HttpError(403, "Only the owner can delete manager and owner logins");
   const { rows } = await pool.query("DELETE FROM users WHERE id = $1 RETURNING username", [id]);
   forgetUser(id);
   if (!rows.length) throw new HttpError(404, "User not found");
@@ -127,11 +133,16 @@ const EDITABLE = {
   loyalty_tiers: (v) => (Array.isArray(v) ? v.map((t) => ({ name: text(t.name), min: Math.max(0, Number(t.min) || 0) })).filter((t) => t.name) : undefined),
 };
 
+// Pay rules, employer numbers and cash flow settings belong to the owner.
+const FINANCE_SETTINGS = ["cash_in_categories", "cash_out_categories", "cash_hold_limit", "cash_bankin_step", "employer_epf_no", "employer_socso_no",
+  "employer_tax_no", "min_wage_monthly", "min_wage_hourly", "max_ot_hours_month"];
+
 router.put("/settings", requirePerm("settings.edit"), async (req, res) => {
   const b = req.body || {};
   const before = await getSettings();
   for (const [key, clean] of Object.entries(EDITABLE)) {
     if (b[key] === undefined) continue;
+    if (FINANCE_SETTINGS.includes(key) && !can(req.user.role, "settings.finance")) continue;
     const value = clean(b[key]);
     if (value === undefined) continue;
     await pool.query(
@@ -241,7 +252,13 @@ router.get("/dashboard", requirePerm("dashboard.view"), async (req, res) => {
   ),
     require("./cash").cashAlerts(),
   ]);
-  res.json({ ...cash, ...stock, ...waste, ...inv, ...counts, ...purchasing, ...ops, top_waste: topWaste, expenses_by_category: byCat, monthly, expiry_warning_days: EXPIRY_WARNING_DAYS });
+  const out = { ...cash, ...stock, ...waste, ...inv, ...counts, ...purchasing, ...ops, top_waste: topWaste, expenses_by_category: byCat, monthly, expiry_warning_days: EXPIRY_WARNING_DAYS };
+  if (!can(req.user.role, "cash.view")) for (const k of Object.keys(cash)) delete out[k];
+  if (!can(req.user.role, "reports.finance")) {
+    for (const k of ["unpaid_total", "unpaid_count", "overdue_total", "overdue_count", "due_7d", "expenses_mtd", "expenses_by_category"]) delete out[k];
+    out.monthly = monthly.map(({ expenses, ...m }) => m);
+  }
+  res.json(out);
 });
 
 // ---------- reports ----------
@@ -368,7 +385,7 @@ const REPORTS = {
   count_variance: {
     title: "Stock take variance",
     dated: true,
-    perm: "counts.enter",
+    perm: "reports.view",
     async run({ from, to }) {
       const { rows } = await pool.query(
         `SELECT c.name AS count_name, c.status, c.created_at, l.item_name, l.expected, l.counted, (l.counted - l.expected)::numeric(12,2) AS variance,
@@ -414,7 +431,7 @@ const REPORTS = {
   invoice_register: {
     title: "Invoice register",
     dated: true,
-    perm: "invoices.view",
+    perm: "reports.finance",
     async run({ from, to }) {
       const { rows } = await pool.query(
         `SELECT v.id, v.kind, v.status, v.invoice_date, v.supplier_name, v.invoice_no, v.category, v.due_date,
@@ -434,7 +451,7 @@ const REPORTS = {
   expenses_by_category: {
     title: "Expenses by category",
     dated: true,
-    perm: "reports.view",
+    perm: "reports.finance",
     async run({ from, to }) {
       const { rows } = await pool.query(
         `SELECT COALESCE(category, 'Uncategorised') AS category, count(*)::int AS invoices,
@@ -453,7 +470,7 @@ const REPORTS = {
   },
   monthly_expenses: {
     title: "Monthly expense summary",
-    perm: "reports.view",
+    perm: "reports.finance",
     async run() {
       const { rows } = await pool.query(
         `SELECT to_char(date_trunc('month', COALESCE(accounting_date, invoice_date)), 'YYYY-MM') AS month, count(*)::int AS invoices,
@@ -467,7 +484,7 @@ const REPORTS = {
   supplier_spend: {
     title: "Supplier spend",
     dated: true,
-    perm: "reports.view",
+    perm: "reports.finance",
     async run({ from, to }) {
       const { rows } = await pool.query(
         `SELECT COALESCE(supplier_name, 'Unknown') AS supplier, count(*)::int AS invoices,
@@ -487,7 +504,7 @@ const REPORTS = {
   },
   payables_ageing: {
     title: "Outstanding payables & ageing",
-    perm: "invoices.view",
+    perm: "reports.finance",
     async run() {
       const { rows } = await pool.query(
         `WITH x AS (
@@ -513,7 +530,7 @@ const REPORTS = {
   payments: {
     title: "Payment history",
     dated: true,
-    perm: "invoices.view",
+    perm: "reports.finance",
     async run({ from, to }) {
       const { rows } = await pool.query(
         `SELECT p.paid_on, v.supplier_name, v.invoice_no, p.method, p.reference, p.amount, p.created_by
@@ -531,7 +548,7 @@ const REPORTS = {
   tax_summary: {
     title: "Tax summary (SST / service tax on purchases)",
     dated: true,
-    perm: "reports.view",
+    perm: "reports.finance",
     async run({ from, to }) {
       const { rows } = await pool.query(
         `SELECT COALESCE(supplier_name, 'Unknown') AS supplier, count(*)::int AS invoices,
@@ -550,7 +567,7 @@ const REPORTS = {
   },
   exceptions: {
     title: "Invoice exceptions (duplicates, missing files, waiting)",
-    perm: "invoices.view",
+    perm: "invoices.approve",
     async run() {
       const { rows } = await pool.query(
         `SELECT v.id, v.status, v.supplier_name, v.invoice_no, v.invoice_date, v.total,

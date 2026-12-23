@@ -131,7 +131,7 @@ async function employeePage(main, id) {
     ${can("hr.files") ? `<h2 class="section">Files (contract, IC / permit, certificates)</h2>
       ${tableHtml([["link", "File", "html"], ["kindtxt", "Kind"], ["uploaded_by", "Added by"], ["created_at", "Added", "date"]],
         e.documents.map((d) => ({ ...d, link: `<a href="#" data-file="${d.id}">${esc(d.filename)}</a>`, kindtxt: label(d.doc_kind) })), { empty: "No files yet." })}
-      <div class="row-btns"><select id="file-kind">${options([["contract", "Contract"], ["ic", "IC / passport / permit"], ["certificate", "Certificate"], ["policy", "Signed policy"], ["mc", "Medical certificate"], ["other", "Other"]], "contract")}</select>
+      <div class="row-btns"><select id="file-kind">${options([...(pay ? [["contract", "Contract"]] : []), ["ic", "IC / passport / permit"], ["certificate", "Certificate"], ["policy", "Signed policy"], ["mc", "Medical certificate"], ["other", "Other"]], pay ? "contract" : "ic")}</select>
       <label class="btn">Add file<input type="file" id="file-in" accept="application/pdf,image/*" hidden /></label></div>` : ""}` : ""}`;
 
   const form = $("#emp-form");

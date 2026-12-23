@@ -265,7 +265,7 @@ router.post("/payroll-runs/:id/recalculate", requirePerm("payroll.edit"), async 
   res.json({ ok: true });
 });
 
-router.post("/payroll-runs/:id/status", async (req, res) => {
+router.post("/payroll-runs/:id/status", requirePerm("payroll.view"), async (req, res) => {
   const to = req.body?.status;
   const out = await withTransaction(async (db) => {
     const run = await loadRun(db, idParam(req.params.id), true);
@@ -371,7 +371,7 @@ router.put("/payslips/:id", requirePerm("payroll.edit"), async (req, res) => {
 
 // ---------- staff self-service ----------
 
-router.get("/me/payslips", async (req, res) => {
+router.get("/me/payslips", requirePerm("me.payslips"), async (req, res) => {
   const { rows } = await pool.query(
     `SELECT p.id, r.period, r.pay_date, p.gross, p.net FROM payslips p JOIN payroll_runs r ON r.id = p.run_id
      JOIN employees e ON e.id = p.employee_id WHERE e.user_id = $1 AND r.status = 'locked' ORDER BY r.period DESC`,
@@ -380,7 +380,7 @@ router.get("/me/payslips", async (req, res) => {
   res.json(rows);
 });
 
-router.get("/me/payslips/:id", async (req, res) => {
+router.get("/me/payslips/:id", requirePerm("me.payslips"), async (req, res) => {
   const slip = await loadSlip(pool, idParam(req.params.id));
   const own = await pool.query("SELECT 1 FROM employees WHERE id = $1 AND user_id = $2", [slip.employee_id, req.user.sub]);
   if (!own.rows.length || slip.run_status !== "locked") throw new HttpError(404, "Payslip not found");

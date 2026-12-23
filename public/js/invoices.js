@@ -39,8 +39,9 @@ async function loadInvoiceList(main) {
   const tabs = [
     ["review", "To review", { status: "review" }],
     ["pending_approval", "Awaiting approval", { status: "pending_approval" }],
-    ["unpaid", "Unpaid", { payment: "unpaid", status: "posted" }],
-    ["overdue", "Overdue", { payment: "overdue", status: "posted" }],
+    ...(can("payments.view")
+      ? [["unpaid", "Unpaid", { payment: "unpaid", status: "posted" }], ["overdue", "Overdue", { payment: "overdue", status: "posted" }]]
+      : []),
     ["all", "All", {}],
   ];
   main.innerHTML = `<div class="page-head"><h1>Invoices & expenses</h1><span class="spacer"></span>
@@ -57,7 +58,7 @@ async function loadInvoiceList(main) {
     $("#inv-table").innerHTML =
       tableHtml(
         [["link", "Invoice", "html"], ["supplier_name", "Supplier"], ["invoice_date", "Date", "date"], ["due_date", "Due", "date"], ["category", "Category"],
-          ["status_html", "Status", "html"], ["total_txt", "Total", "html"], ["balance", "Balance", "money"]],
+          ["status_html", "Status", "html"], ["total_txt", "Total", "html"], ...(can("payments.view") ? [["balance", "Balance", "money"]] : [])],
         rows.map((v) => ({
           ...v,
           link: `<a href="#/invoices/${v.id}">${esc(v.invoice_no || "(no number)")}</a><div class="sub">${esc(KIND_LABELS[v.kind])} · #${v.id}${v.files ? ` · 📎${v.files}` : ""}</div>`,
@@ -289,7 +290,7 @@ async function loadInvoiceReview(main, id) {
         </div>
         <label>Supplier ${ocrTag("supplier_name")}
           <div class="input-row"><select name="supplier_id" ${dis}${ocrInfo("supplier_id")}>${options(suppliers.filter((s) => s.active !== false || s.id === v.supplier_id), v.supplier_id, { blank: supplierKnown ? "— choose —" : `Not in list: “${v.supplier_name}”` })}</select>
-          ${editable && can("suppliers.edit") ? `<button type="button" class="btn small" id="new-sup">+ New</button>` : ""}</div></label>
+          ${editable && can("suppliers.add") ? `<button type="button" class="btn small" id="new-sup">+ New</button>` : ""}</div></label>
         <div class="row3">
           <label>Invoice no ${ocrTag("invoice_no")}<input name="invoice_no" value="${esc(v.invoice_no || "")}" ${dis}${ocrInfo("invoice_no")} /></label>
           <label>Invoice date ${ocrTag("invoice_date")}<input type="date" name="invoice_date" value="${esc(v.invoice_date || "")}" ${dis}${ocrInfo("invoice_date")} /></label>
@@ -338,7 +339,7 @@ async function loadInvoiceReview(main, id) {
         </div>
       </form>
     </div>
-    ${v.status === "posted" ? `<div class="card section"><div class="page-head"><h2>Payments</h2>${invoiceStatusBadges(v)}<span class="spacer"></span>
+    ${v.status === "posted" && can("payments.view") ? `<div class="card section"><div class="page-head"><h2>Payments</h2>${invoiceStatusBadges(v)}<span class="spacer"></span>
         <span>Paid ${fmtMoney(v.paid)} of ${fmtMoney(v.total)} · <strong>Balance ${fmtMoney(v.balance)}</strong></span>
         ${can("payments.edit") && v.balance > 0 ? `<button class="btn primary" id="add-pay">Record payment</button>` : ""}</div>
       ${tableHtml(

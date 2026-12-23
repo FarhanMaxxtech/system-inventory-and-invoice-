@@ -229,7 +229,7 @@ registerView("roster", {
   icon: "📅",
   nav: true,
   order: 6.3,
-  perm: ["roster.edit", "hr.view"],
+  perm: "roster.view",
   async load(main, [week]) {
     const start = mondayOf(/^\d{4}-\d{2}-\d{2}$/.test(week || "") ? week : today());
     const end = addDays(start, 6);
