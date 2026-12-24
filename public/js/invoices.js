@@ -258,7 +258,7 @@ async function uploadFile(blobOrFile, filename) {
 }
 
 async function loadUpload(main) {
-  const pages = []; // { file, rotate, enhance, url }
+  const pages = []; // { file, rotate, url }
   main.innerHTML = `<div class="page-head"><a href="#/invoices" class="btn ghost small">← Invoices</a><h1>Scan or upload</h1></div>
     <div class="card upload-card">
       <div class="drop" id="drop">
@@ -287,8 +287,7 @@ async function loadUpload(main) {
         ${isImage(p.file) ? `<img src="${p.url}" style="transform: rotate(${p.rotate}deg)" alt="" />` : `<div class="pdf-icon">PDF</div>`}
         <div class="thumb-name">${i + 1}. ${esc(p.file.name)}</div>
         <div class="thumb-actions">
-          ${isImage(p.file) ? `<button class="btn small ghost" data-a="rot" title="Rotate">↻</button>
-          <label class="check small"><input type="checkbox" data-a="enh" ${p.enhance ? "checked" : ""}/> Boost contrast</label>` : ""}
+          ${isImage(p.file) ? `<button class="btn small ghost" data-a="rot" title="Rotate">↻</button>` : ""}
           <button class="btn small ghost" data-a="up" title="Move up" ${i === 0 ? "disabled" : ""}>↑</button>
           <button class="btn small ghost danger" data-a="del" title="Remove">✕</button>
         </div></div>`
@@ -303,7 +302,7 @@ async function loadUpload(main) {
         toast(`${f.name}: please use PDF, JPG or PNG`, true);
         continue;
       }
-      pages.push({ file: f, rotate: 0, enhance: false, url: isImage(f) ? URL.createObjectURL(f) : null });
+      pages.push({ file: f, rotate: 0, url: isImage(f) ? URL.createObjectURL(f) : null });
     }
     renderPages();
   };
@@ -319,15 +318,12 @@ async function loadUpload(main) {
   });
   $("#pages").addEventListener("click", (e) => {
     const b = e.target.closest("[data-a]");
-    if (!b || b.tagName === "INPUT") return;
+    if (!b) return;
     const i = Number(b.closest(".page-thumb").dataset.i);
     if (b.dataset.a === "rot") pages[i].rotate = (pages[i].rotate + 90) % 360;
     if (b.dataset.a === "del") pages.splice(i, 1);
     if (b.dataset.a === "up" && i > 0) [pages[i - 1], pages[i]] = [pages[i], pages[i - 1]];
     renderPages();
-  });
-  $("#pages").addEventListener("change", (e) => {
-    if (e.target.dataset.a === "enh") pages[Number(e.target.closest(".page-thumb").dataset.i)].enhance = e.target.checked;
   });
 
   $("#up-go").addEventListener("click", async () => {
@@ -345,22 +341,22 @@ async function loadUpload(main) {
       const created = [];
       for (const [gi, group] of groups.entries()) {
         const docIds = [];
-        let combined = { lines: [], text: "", confs: [] };
+        let combined = { lines: [], text: "", confs: [], others: [] };
         for (const [pi, p] of group.entries()) {
           const stepBase = ((gi * group.length + pi) / (groups.length * group.length)) * 100;
           status(`Preparing ${p.file.name}…`, stepBase);
           let canvas = null;
           let uploadBlob = p.file;
           if (isImage(p.file)) {
-            const prepared = await prepareImage(p.file, { rotate: p.rotate, enhance: false });
-            uploadBlob = prepared.blob;
-            canvas = p.enhance ? (await prepareImage(p.file, { rotate: p.rotate, enhance: true })).canvas : prepared.canvas;
+            // A smaller copy is stored; the text is read from a sharper one.
+            uploadBlob = (await prepareImage(p.file, { rotate: p.rotate })).blob;
+            canvas = (await prepareImage(p.file, { rotate: p.rotate, maxSize: READ_SIZE })).canvas;
           }
           status(`Uploading ${p.file.name}…`);
           const doc = await uploadFile(uploadBlob, p.file.name.replace(/\.(png|webp|heic|heif)$/i, ".jpg"));
           docIds.push(doc.id);
           if (doc.same_file_invoices?.length) toast(`${p.file.name} was uploaded before (invoice #${doc.same_file_invoices.join(", #")})`, true);
-          if (pi < 3 && (canvas || isPdf(p.file))) {
+          if (pi < MAX_PAGES && (canvas || isPdf(p.file))) {
             status(`Reading text from ${p.file.name}… (first time can take a minute)`);
             try {
               const r = await readDocumentText(p.file, {
@@ -370,6 +366,7 @@ async function loadUpload(main) {
               combined.lines.push(...r.lines);
               combined.text += r.text + "\n";
               combined.confs.push(r.confidence);
+              combined.others.push(...(r.others || []));
               combined.source = r.source;
             } catch (ex) {
               toast(`Couldn't read text: ${ex.message}. You can type the details in.`, true);
@@ -378,6 +375,7 @@ async function loadUpload(main) {
         }
         const confidence = combined.confs.length ? Math.round(combined.confs.reduce((a, b) => a + b, 0) / combined.confs.length) : null;
         const parsed = combined.lines.length ? parseInvoiceText({ lines: combined.lines, confidence, source: combined.source }, suppliers) : { fields: {}, items: [] };
+        fillMissingFields(parsed.fields, combined.others, suppliers);
         const f = Object.fromEntries(Object.entries(parsed.fields).map(([k, v]) => [k, v.value]));
         let matches = [];
         if (parsed.items.length) {
