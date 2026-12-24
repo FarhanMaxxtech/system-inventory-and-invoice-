@@ -227,7 +227,7 @@ async function loadInvoice(db, req, id) {
   if (inv.kind !== "receipt" && !inv.invoice_no) inv.checks.push("Invoice number is missing");
   if (!inv.documents.length) inv.checks.push("No scan or file attached");
   if (inv.lines.length && Math.abs(linesTotal - (inv.subtotal || inv.total)) > 0.05 && Math.abs(linesTotal - inv.total) > 0.05) {
-    inv.checks.push(`Lines add up to ${linesTotal.toFixed(2)}, which is not the subtotal or total`);
+    inv.checks.push(`Lines add up to ${linesTotal.toFixed(2)}, which is not the subtotal or total. A line may be missing or misread`);
   }
   if (Math.abs(round2(inv.subtotal - inv.discount + inv.tax) - inv.total) > 0.05 && inv.subtotal > 0) {
     inv.checks.push("Subtotal − discount + tax does not equal the total");
