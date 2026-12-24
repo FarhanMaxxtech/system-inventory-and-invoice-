@@ -49,7 +49,7 @@ async function loadInvoiceList(main) {
     <div class="chips" id="inv-tabs">${tabs.map(([k, l]) => `<button class="chip ${invList.tab === k ? "active" : ""}" data-tab="${k}">${l}</button>`).join("")}</div>
     <div class="toolbar"><input type="search" id="inv-q" placeholder="Search supplier, invoice no, notes…" value="${esc(invList.q)}" />
       <label class="inline">From <input type="date" id="inv-from" /></label><label class="inline">To <input type="date" id="inv-to" /></label></div>
-    <div id="inv-table"></div>`;
+    <div id="inv-table"></div><div id="inv-bulk" class="bulk-bar" hidden></div>`;
   const load = async () => {
     const [, , filter] = tabs.find((t) => t[0] === invList.tab);
     const qs = new URLSearchParams({ ...filter, ...(invList.q ? { q: invList.q } : {}), ...($("#inv-from").value ? { from: $("#inv-from").value } : {}), ...($("#inv-to").value ? { to: $("#inv-to").value } : {}) });
@@ -57,10 +57,11 @@ async function loadInvoiceList(main) {
     const total = rows.filter((r) => r.status === "posted").reduce((s, r) => s + (r.kind === "credit_note" ? -r.balance : r.balance), 0);
     $("#inv-table").innerHTML =
       tableHtml(
-        [["link", "Invoice", "html"], ["supplier_name", "Supplier"], ["invoice_date", "Date", "date"], ["due_date", "Due", "date"], ["category", "Category"],
+        [...(rows.some(bulkAction) ? [["pick", "", "html"]] : []), ["link", "Invoice", "html"], ["supplier_name", "Supplier"], ["invoice_date", "Date", "date"], ["due_date", "Due", "date"], ["category", "Category"],
           ["status_html", "Status", "html"], ["total_txt", "Total", "html"], ...(can("payments.view") ? [["balance", "Balance", "money"]] : [])],
         rows.map((v) => ({
           ...v,
+          pick: bulkAction(v) ? `<label class="pick"><input type="checkbox" data-pick="${v.id}" aria-label="Select ${esc(v.invoice_no || "#" + v.id)}" /></label>` : "",
           link: `<a href="#/invoices/${v.id}">${esc(v.invoice_no || "(no number)")}</a><div class="sub">${esc(KIND_LABELS[v.kind])} · #${v.id}${v.files ? ` · 📎${v.files}` : ""}</div>`,
           status_html: invoiceStatusBadges(v),
           total_txt: `<span class="num-cell">${v.kind === "credit_note" ? "−" : ""}${fmtMoney(v.total)}</span>`,
@@ -68,6 +69,7 @@ async function loadInvoiceList(main) {
         })),
         { empty: invList.tab === "review" ? "Nothing waiting for review." : "No invoices here." }
       ) + (["unpaid", "overdue"].includes(invList.tab) && rows.length ? `<p class="right"><strong>Outstanding: ${fmtMoney(total)}</strong></p>` : "");
+    setupBulkBar(rows, load);
   };
   $$("#inv-tabs .chip").forEach((b) =>
     b.addEventListener("click", () => {
@@ -89,6 +91,160 @@ async function loadInvoiceList(main) {
     go(`#/invoices/${inv.id}`);
   });
   await load();
+}
+
+// ---------- several invoices at once ----------
+
+// What the tick box on an invoice is for: approving it, recording its payment, or nothing.
+function bulkAction(v) {
+  if (["review", "pending_approval"].includes(v.status)) return can("invoices.approve") ? "approve" : null;
+  return v.status === "posted" && v.balance > 0 && can("payments.edit") ? "pay" : null;
+}
+const invoiceName = (v) => `${v.supplier_name || "No supplier"} · ${v.invoice_no || "#" + v.id}`;
+// Credit notes count the other way: they reduce what is owed.
+const sumOwed = (rows, key) => rows.reduce((s, v) => s + (v.kind === "credit_note" ? -v[key] : v[key]), 0);
+
+function setupBulkBar(rows, reload) {
+  const bar = $("#inv-bulk");
+  const picks = $$("#inv-table [data-pick]");
+  bar.hidden = true;
+  if (!picks.length) return;
+  $("#inv-table th").innerHTML = `<label class="pick"><input type="checkbox" aria-label="Select all" /></label>`;
+  const all = $("#inv-table th input");
+  const refresh = () => {
+    const ids = new Set(picks.filter((p) => p.checked).map((p) => Number(p.dataset.pick)));
+    const chosen = rows.filter((v) => ids.has(v.id));
+    const toApprove = chosen.filter((v) => bulkAction(v) === "approve");
+    const toPay = chosen.filter((v) => bulkAction(v) === "pay");
+    all.checked = chosen.length === picks.length;
+    all.indeterminate = chosen.length > 0 && !all.checked;
+    bar.hidden = !chosen.length;
+    bar.innerHTML = `<strong>${chosen.length} selected</strong><button class="btn ghost small" data-b="clear">Clear</button><span class="spacer"></span>
+      ${toApprove.length ? `<button class="btn primary" data-b="approve">Approve ${toApprove.length}</button>` : ""}
+      ${toPay.length ? `<button class="btn primary" data-b="pay">Mark ${toPay.length} paid</button>` : ""}`;
+    $("[data-b=clear]", bar).addEventListener("click", () => {
+      picks.forEach((p) => (p.checked = false));
+      refresh();
+    });
+    $("[data-b=approve]", bar)?.addEventListener("click", (e) => bulkApproveDialog(toApprove, reload, e.currentTarget));
+    $("[data-b=pay]", bar)?.addEventListener("click", () => bulkPayDialog(toPay, reload));
+  };
+  picks.forEach((p) => p.addEventListener("change", refresh));
+  all.addEventListener("change", () => {
+    picks.forEach((p) => (p.checked = all.checked));
+    refresh();
+  });
+}
+
+const bulkPayFields = () => `<div class="row"><label>Date paid <input type="date" name="paid_on" value="${today()}" required /></label>
+    <label>Method <select name="method">${options(Object.entries(METHOD_LABELS), "bank_transfer")}</select></label></div>
+  <label>Reference (optional, saved on each one) <input name="reference" placeholder="e.g. bank ref" /></label>`;
+const bulkPayment = (f) => ({ paid_on: f.paid_on.value, method: f.method.value, reference: f.reference.value });
+
+const payInFull = (v, payment) => api(`/invoices/${v.id}/payments`, { method: "POST", body: { ...payment, amount: v.balance } });
+
+// Runs one invoice after another, so one that fails doesn't stop the rest, then says what happened.
+async function runBulk(form, list, step, doneText, reload) {
+  const failed = [];
+  for (const [i, v] of list.entries()) {
+    $(".bulk-progress", form).textContent = `Working on ${i + 1} of ${list.length}…`;
+    try {
+      await step(v);
+    } catch (ex) {
+      failed.push({ v, message: ex.message });
+    }
+  }
+  const dlg = $("#dialog");
+  if (form.isConnected) dlg.close();
+  const ok = list.length - failed.length;
+  if (!failed.length) toast(`${ok} ${ok === 1 ? "invoice" : "invoices"} ${doneText}`);
+  else if (dlg.open) toast(`${ok} ${doneText}, ${failed.length} not done`, true);
+  else {
+    openDialog({
+      title: `${ok} ${doneText}, ${failed.length} not done`,
+      body: `<ul class="bulk-list">${failed.map(({ v, message }) => `<li><a href="#/invoices/${v.id}">${esc(invoiceName(v))}</a><div class="sub neg">${esc(message)}</div></li>`).join("")}</ul>`,
+      cancelLabel: "Close",
+    });
+    $$(".bulk-list a", dlg).forEach((a) => a.addEventListener("click", () => dlg.close()));
+  }
+  // The person may have moved to another page while this ran.
+  if ($("#inv-bulk")) await reload();
+}
+
+async function bulkApproveDialog(chosen, reload, btn) {
+  // The list doesn't carry the checks shown on each invoice's own page, so fetch them first.
+  const list = [];
+  try {
+    await busy(btn, async () => {
+      for (let i = 0; i < chosen.length; i += 5) {
+        list.push(...(await Promise.all(chosen.slice(i, i + 5).map((v) => api(`/invoices/${v.id}`)))));
+      }
+    });
+  } catch (ex) {
+    return toast(ex.message, true);
+  }
+  for (const v of list) {
+    const missing = v.checks.filter((c) => /^(Supplier|Invoice date|Total) is missing$/.test(c));
+    v.blocked = missing.length ? missing.join(". ") : v.duplicates.length && !v.duplicate_ok ? "Possible duplicate. Open it to check first" : "";
+    // Amounts that don't add up are often a misread scan, so those start unticked.
+    v.wrongSum = v.checks.some((c) => /^Lines add up to|does not equal the total$/.test(c));
+  }
+  const chosenIn = (f) => list.filter((v) => !v.blocked && f.querySelector(`[data-inv="${v.id}"]`).checked);
+  const form = openDialog({
+    title: "Approve invoices",
+    wide: true,
+    submitLabel: "Approve",
+    body: `<ul class="bulk-list">${list
+      .map((v) => `<li><label class="check"><input type="checkbox" data-inv="${v.id}" ${v.blocked ? "disabled" : v.wrongSum ? "" : "checked"} />
+        <span class="grow">${esc(invoiceName(v))}<span class="sub">${fmtDate(v.invoice_date)}${v.receive_stock && !v.stock_already_received && v.kind !== "credit_note" ? " · adds to stock" : ""}</span></span>
+        <strong>${v.kind === "credit_note" ? "−" : ""}${fmtMoney(v.total)}</strong></label>
+        ${v.blocked ? `<div class="sub neg">Can't approve here: ${esc(v.blocked)}</div>` : v.checks.length ? `<div class="sub warn">${v.checks.map(esc).join(" · ")}</div>` : ""}</li>`)
+      .join("")}</ul>
+      <p class="right"><strong data-sum></strong></p>
+      ${can("payments.edit") ? `<label class="check"><input type="checkbox" name="also_pay" /> Also mark them as paid in full</label><div data-pay hidden>${bulkPayFields()}</div>` : ""}
+      <p class="muted bulk-progress"></p>`,
+    onSubmit: async (f) => {
+      const go = chosenIn(f);
+      if (!go.length) throw new Error("Tick at least one invoice");
+      const payment = f.also_pay?.checked ? bulkPayment(f) : null;
+      await runBulk(f, go, async (v) => {
+        const posted = await api(`/invoices/${v.id}/approve`, { method: "POST" });
+        // Receipts are recorded as paid when they are approved, so there may be nothing left to pay.
+        if (!payment || !(posted.balance > 0)) return;
+        await payInFull(posted, payment).catch((ex) => {
+          throw new Error(`Approved, but not marked paid: ${ex.message}`);
+        });
+      }, payment ? "approved and paid" : "approved", reload);
+      return false;
+    },
+  });
+  const refresh = () => {
+    const go = chosenIn(form);
+    $("[data-sum]", form).textContent = `${go.length} to approve · ${fmtMoney(sumOwed(go, "total"))}`;
+    if (form.also_pay) {
+      $("[data-pay]", form).hidden = !form.also_pay.checked;
+      $("button[type=submit]", form).textContent = form.also_pay.checked ? "Approve & mark paid" : "Approve";
+    }
+  };
+  form.addEventListener("change", refresh);
+  refresh();
+}
+
+function bulkPayDialog(list, reload) {
+  openDialog({
+    title: `Mark ${list.length} ${list.length === 1 ? "invoice" : "invoices"} paid`,
+    submitLabel: "Mark paid",
+    body: `<ul class="bulk-list">${list
+      .map((v) => `<li class="bulk-row"><span class="grow">${esc(invoiceName(v))}${v.paid > 0 ? `<span class="sub">Part paid, this pays the rest</span>` : ""}</span><strong>${v.kind === "credit_note" ? "−" : ""}${fmtMoney(v.balance)}</strong></li>`)
+      .join("")}</ul>
+      <p class="right"><strong>Total ${fmtMoney(sumOwed(list, "balance"))}</strong></p>
+      ${bulkPayFields()}<p class="muted bulk-progress"></p>`,
+    onSubmit: async (f) => {
+      const payment = bulkPayment(f);
+      await runBulk(f, list, (v) => payInFull(v, payment), "marked paid", reload);
+      return false;
+    },
+  });
 }
 
 // ---------- upload & OCR ----------
